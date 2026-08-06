@@ -6,4 +6,5 @@ export class CreateLostReportDto {
   type!: LostReportType;
   description!: string;
   occurrenceDocumentUrl?: string | null;
+  occurrenceDocumentPublicId?: string | null;
 }

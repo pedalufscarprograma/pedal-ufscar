@@ -1,9 +1,4 @@
-import {
-  IsEnum,
-  IsOptional,
-  IsString,
-  IsUUID,
-} from 'class-validator';
+import { IsEnum, IsOptional, IsString } from 'class-validator';
 
 import { LoanRequestStatus } from '../entities/loan-request.entity';
 
@@ -13,10 +8,6 @@ export class ReviewLoanRequestDto {
     LoanRequestStatus.REJECTED,
   ])
   status!: LoanRequestStatus;
-
-  @IsOptional()
-  @IsUUID()
-  reviewedById?: string;
 
   @IsOptional()
   @IsString()

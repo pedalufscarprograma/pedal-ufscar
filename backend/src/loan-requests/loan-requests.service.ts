@@ -328,7 +328,7 @@ export class LoanRequestsService {
     return request;
   }
 
-  async review(id: string, dto: ReviewLoanRequestDto) {
+  async review(id: string, dto: ReviewLoanRequestDto, actor?: User) {
     await this.expireApprovedRequests();
 
     const request = await this.findOne(id);
@@ -337,13 +337,7 @@ export class LoanRequestsService {
       throw new BadRequestException('Esta solicitação já foi analisada.');
     }
 
-    let reviewer: User | null = null;
-
-    if (dto.reviewedById) {
-      reviewer = await this.usersRepository.findOne({
-        where: { id: dto.reviewedById },
-      });
-    }
+    const reviewer = actor || null;
 
     if (dto.status === LoanRequestStatus.APPROVED) {
       const pickupWindow =
@@ -400,18 +394,23 @@ export class LoanRequestsService {
       return savedRequest;
     }
 
+    const rejectionReason = dto.adminNotes?.trim();
+
+    if (!rejectionReason) {
+      throw new BadRequestException('Informe o motivo da rejeição.');
+    }
+
     request.status = LoanRequestStatus.REJECTED;
     request.reviewedBy = reviewer;
     request.reviewedAt = new Date();
-    request.adminNotes = dto.adminNotes || null;
+    request.adminNotes = rejectionReason;
 
     const savedRequest = await this.loanRequestsRepository.save(request);
 
     await this.notificationsService.createWarning(
       request.user.id,
       'Solicitação rejeitada',
-      request.adminNotes ||
-        `Sua solicitação para a bicicleta ${request.equipment.code} — ${request.equipment.name} foi rejeitada.`,
+      `Sua solicitação para a bicicleta ${request.equipment.code} — ${request.equipment.name} foi rejeitada. Motivo: ${rejectionReason}`,
     );
 
     this.realtimeGateway.emitToAdmins(

@@ -2,10 +2,12 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
   Post,
+  Req,
   UploadedFile,
   UseGuards,
   UseInterceptors,
@@ -16,6 +18,7 @@ import { memoryStorage } from 'multer';
 
 import { CreateUserDto } from './dto/create-user.dto';
 import { CreateInternalUserDto } from './dto/create-internal-user.dto';
+import { UpdateUserDto } from './dto/update-user.dto';
 import { UsersService } from './users.service';
 
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -38,14 +41,30 @@ export class UsersController {
 
   @Roles(UserType.ADMIN)
   @Post('internal')
-  createInternalUser(@Body() dto: CreateInternalUserDto) {
-    return this.usersService.createInternalUser(dto);
+  createInternalUser(@Body() dto: CreateInternalUserDto, @Req() req: any) {
+    return this.usersService.createInternalUser(dto, req.user);
   }
 
   @Roles(UserType.ADMIN, UserType.OPERATOR)
   @Get()
   findAll() {
     return this.usersService.findAll();
+  }
+
+  @Roles(UserType.ADMIN)
+  @Patch(':id')
+  update(
+    @Param('id') id: string,
+    @Body() dto: UpdateUserDto,
+    @Req() req: any,
+  ) {
+    return this.usersService.update(id, dto, req.user);
+  }
+
+  @Roles(UserType.ADMIN)
+  @Delete(':id')
+  remove(@Param('id') id: string, @Req() req: any) {
+    return this.usersService.remove(id, req.user);
   }
 
   @Roles(UserType.ADMIN, UserType.OPERATOR)
@@ -101,6 +120,7 @@ export class UsersController {
   updatePhoto(
     @Param('id') id: string,
     @UploadedFile() file: Express.Multer.File,
+    @Req() req: any,
   ) {
     if (!file) {
       throw new BadRequestException(
@@ -108,7 +128,7 @@ export class UsersController {
       );
     }
 
-    return this.usersService.updatePhoto(id, file);
+    return this.usersService.updatePhoto(id, file, req.user);
   }
 
   @Roles(
@@ -132,26 +152,26 @@ export class UsersController {
 
   @Roles(UserType.ADMIN)
   @Patch(':id/approve')
-  approve(@Param('id') id: string) {
-    return this.usersService.approve(id);
+  approve(@Param('id') id: string, @Req() req: any) {
+    return this.usersService.approve(id, req.user);
   }
 
   @Roles(UserType.ADMIN)
   @Patch(':id/suspend')
-  suspend(@Param('id') id: string) {
-    return this.usersService.suspend(id);
+  suspend(@Param('id') id: string, @Req() req: any) {
+    return this.usersService.suspend(id, req.user);
   }
 
   @Roles(UserType.ADMIN)
   @Patch(':id/block')
-  block(@Param('id') id: string) {
-    return this.usersService.block(id);
+  block(@Param('id') id: string, @Req() req: any) {
+    return this.usersService.block(id, req.user);
   }
 
   @Roles(UserType.ADMIN)
   @Patch(':id/cancel')
-  cancel(@Param('id') id: string) {
-    return this.usersService.cancel(id);
+  cancel(@Param('id') id: string, @Req() req: any) {
+    return this.usersService.cancel(id, req.user);
   }
 
   // ==========================================

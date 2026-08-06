@@ -58,6 +58,13 @@ export class LostReport {
   occurrenceDocumentUrl!: string | null;
 
   @Column({
+    name: 'occurrence_document_public_id',
+    type: 'text',
+    nullable: true,
+  })
+  occurrenceDocumentPublicId!: string | null;
+
+  @Column({
     name: 'admin_notes',
     type: 'text',
     nullable: true,

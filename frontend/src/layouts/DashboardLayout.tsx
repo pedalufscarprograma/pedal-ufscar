@@ -234,9 +234,23 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
   ];
 
   return (
-    <div className="min-h-screen bg-slate-100 text-slate-900">
-      <div className="flex min-h-screen">
-        <aside className="hidden w-72 flex-col justify-between bg-slate-950 px-6 py-6 text-white shadow-xl lg:flex">
+    <div className="h-screen overflow-hidden bg-slate-100 text-slate-900">
+      <div className="flex h-full overflow-hidden">
+        <aside
+          className="
+            hidden
+            h-full
+            w-72
+            flex-col
+            overflow-hidden
+            bg-slate-950
+            px-6
+            py-6
+            text-white
+            shadow-xl
+            lg:flex
+          "
+        >
           <SidebarContent
             menuItems={menuItems}
             onLogout={handleLogout}
@@ -268,8 +282,17 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
           </div>
         )}
 
-        <main className="flex min-h-screen flex-1 flex-col">
-          <header className="flex h-24 items-center justify-between border-b border-slate-200 bg-white px-5 shadow-sm lg:px-10">
+        <main
+          className="
+            flex
+            h-full
+            min-w-0
+            flex-1
+            flex-col
+            overflow-hidden
+          "
+        >
+          <header className="flex h-24 shrink-0 items-center justify-between border-b border-slate-200 bg-white px-5 shadow-sm lg:px-10">
             <div className="flex items-center gap-3">
               <button
                 onClick={() => setMobileMenuOpen(true)}
@@ -300,7 +323,18 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
             </div>
           </header>
 
-          <section className="flex-1 p-5 lg:p-10">{children}</section>
+          <section
+            className="
+              min-h-0
+              flex-1
+              overflow-y-auto
+              overflow-x-hidden
+              p-5
+              lg:p-10
+            "
+          >
+            {children}
+          </section>
         </main>
       </div>
     </div>

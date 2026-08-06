@@ -14,10 +14,18 @@ import { AuditAction } from '../audit-logs/entities/audit-log.entity';
 import { NotificationsService } from '../notifications/notifications.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { CloudinaryService } from '../cloudinary/cloudinary.service';
+import { Loan } from '../loans/entities/loan.entity';
+import { LoanRenewal } from '../loans/entities/loan-renewal.entity';
+import { LoanRequest } from '../loan-requests/entities/loan-request.entity';
+import { LostReport } from '../lost-reports/entities/lost-report.entity';
+import { MaintenanceRecord } from '../maintenance/entities/maintenance-record.entity';
+import { Notification } from '../notifications/entities/notification.entity';
+import { PasswordResetToken } from '../auth/entities/password-reset-token.entity';
 
 import { CreateUserDto } from './dto/create-user.dto';
 import { User, UserStatus, UserType } from './entities/user.entity';
 import { CreateInternalUserDto } from './dto/create-internal-user.dto';
+import { UpdateUserDto } from './dto/update-user.dto';
 
 import {
   UserDocument,
@@ -124,7 +132,7 @@ export class UsersService {
     return savedUser;
   }
 
-  async createInternalUser(dto: CreateInternalUserDto) {
+  async createInternalUser(dto: CreateInternalUserDto, actor?: User) {
     const allowedTypes = [
       UserType.ADMIN,
       UserType.OPERATOR,
@@ -180,6 +188,8 @@ export class UsersService {
     const savedUser = await this.usersRepository.save(user);
 
     await this.auditLogsService.register({
+      userId: actor?.id || null,
+      userName: actor?.fullName || null,
       action: AuditAction.CREATE_USER,
       entity: 'users',
       entityId: savedUser.id,
@@ -239,9 +249,108 @@ export class UsersService {
     return user;
   }
 
+  async update(id: string, dto: UpdateUserDto, actor?: User) {
+    const user = await this.findOne(id);
+
+    if (dto.email && dto.email !== user.email) {
+      const existing = await this.usersRepository.findOne({
+        where: { email: dto.email.trim().toLowerCase() },
+      });
+
+      if (existing && existing.id !== user.id) {
+        throw new BadRequestException('Já existe um usuário com este e-mail.');
+      }
+    }
+
+    Object.assign(user, {
+      fullName: dto.fullName?.trim() || user.fullName,
+      email: dto.email?.trim().toLowerCase() || user.email,
+      phone: dto.phone !== undefined ? dto.phone?.trim() || null : user.phone,
+      cpf: dto.cpf !== undefined ? dto.cpf?.trim() || null : user.cpf,
+      rg: dto.rg !== undefined ? dto.rg?.trim() || null : user.rg,
+      birthDate: dto.birthDate !== undefined
+        ? dto.birthDate ? new Date(dto.birthDate) : null
+        : user.birthDate,
+      birthPlace: dto.birthPlace !== undefined ? dto.birthPlace?.trim() || null : user.birthPlace,
+      nationality: dto.nationality !== undefined ? dto.nationality?.trim() || null : user.nationality,
+      ufscarNumber: dto.ufscarNumber !== undefined ? dto.ufscarNumber?.trim() || null : user.ufscarNumber,
+      courseOrDepartment: dto.courseOrDepartment !== undefined ? dto.courseOrDepartment?.trim() || null : user.courseOrDepartment,
+      address: dto.address !== undefined ? dto.address?.trim() || null : user.address,
+      userType: dto.userType ?? user.userType,
+      status: dto.status ?? user.status,
+    });
+
+    const savedUser = await this.usersRepository.save(user);
+
+    await this.auditLogsService.register({
+      userId: actor?.id || null,
+      userName: actor?.fullName || null,
+      action: AuditAction.UPDATE_USER,
+      entity: 'users',
+      entityId: savedUser.id,
+      description: `Usuário editado: ${savedUser.fullName} (${savedUser.email})`,
+    });
+
+    return savedUser;
+  }
+
+  async remove(id: string, actor?: User) {
+    if (actor?.id === id) {
+      throw new BadRequestException('Você não pode excluir a própria conta administrativa.');
+    }
+
+    const user = await this.findOne(id);
+    const manager = this.usersRepository.manager;
+
+    const linkedRecords =
+      (await manager.getRepository(Loan).count({ where: { user: { id } } })) +
+      (await manager.getRepository(LoanRequest).count({ where: [{ user: { id } }, { reviewedBy: { id } }] })) +
+      (await manager.getRepository(LostReport).count({ where: { user: { id } } })) +
+      (await manager.getRepository(LoanRenewal).count({ where: [{ requestedBy: { id } }, { reviewedBy: { id } }] })) +
+      (await manager.getRepository(MaintenanceRecord).count({ where: [{ reportedBy: { id } }, { mechanic: { id } }] }));
+
+    if (linkedRecords > 0) {
+      throw new BadRequestException(
+        'Este usuário possui histórico operacional. Para preservar os registros, cancele ou bloqueie a conta em vez de excluí-la.',
+      );
+    }
+
+    const profilePublicId = user.photoPublicId;
+    const documentPublicIds = user.documents
+      .map((document) => document.filePublicId)
+      .filter((value): value is string => Boolean(value));
+
+    await manager.transaction(async (transactionManager) => {
+      await transactionManager.getRepository(Notification).delete({ user: { id } });
+      await transactionManager.getRepository(PasswordResetToken).delete({ user: { id } });
+      await transactionManager.getRepository(UserDocument).delete({ user: { id } });
+      await transactionManager.getRepository(User).delete(id);
+    });
+
+    if (profilePublicId) {
+      await this.cloudinaryService.deleteFile(profilePublicId, 'image');
+    }
+
+    for (const publicId of documentPublicIds) {
+      await this.cloudinaryService.deleteFile(publicId, 'image');
+    }
+
+    await this.auditLogsService.register({
+      userId: actor?.id || null,
+      userName: actor?.fullName || null,
+      action: AuditAction.DELETE_USER,
+      entity: 'users',
+      entityId: id,
+      description: `Usuário excluído permanentemente: ${user.fullName} (${user.email})`,
+    });
+
+    return { message: 'Usuário excluído permanentemente com sucesso.' };
+  }
+
   async updatePhoto(
-    id: string, 
+    id: string,
     file: Express.Multer.File,
+    actor?: User,
   ) {
     if (!file) {
       throw new BadRequestException(
@@ -299,6 +408,8 @@ export class UsersService {
     }
 
     await this.auditLogsService.register({
+      userId: actor?.id || null,
+      userName: actor?.fullName || null,
       action: AuditAction.UPDATE_USER,
       entity: 'users',
       entityId: savedUser.id,
@@ -350,7 +461,7 @@ export class UsersService {
     return savedUser;
   }
 
-  async approve(id: string) {
+  async approve(id: string, actor?: User) {
     const user = await this.findOne(id);
 
     user.status = UserStatus.APPROVED;
@@ -358,6 +469,8 @@ export class UsersService {
     const savedUser = await this.usersRepository.save(user);
 
     await this.auditLogsService.register({
+      userId: actor?.id || null,
+      userName: actor?.fullName || null,
       action: AuditAction.APPROVE_USER,
       entity: 'users',
       entityId: savedUser.id,
@@ -383,7 +496,7 @@ export class UsersService {
     return savedUser;
   }
 
-  async suspend(id: string) {
+  async suspend(id: string, actor?: User) {
     const user = await this.findOne(id);
 
     user.status = UserStatus.SUSPENDED;
@@ -391,6 +504,8 @@ export class UsersService {
     const savedUser = await this.usersRepository.save(user);
 
     await this.auditLogsService.register({
+      userId: actor?.id || null,
+      userName: actor?.fullName || null,
       action: AuditAction.SUSPEND_USER,
       entity: 'users',
       entityId: savedUser.id,
@@ -449,7 +564,7 @@ export class UsersService {
     return savedUser;
   }
 
-  async block(id: string) {
+  async block(id: string, actor?: User) {
     const user = await this.findOne(id);
 
     user.status = UserStatus.BLOCKED;
@@ -457,6 +572,8 @@ export class UsersService {
     const savedUser = await this.usersRepository.save(user);
 
     await this.auditLogsService.register({
+      userId: actor?.id || null,
+      userName: actor?.fullName || null,
       action: AuditAction.BLOCK_USER,
       entity: 'users',
       entityId: savedUser.id,
@@ -482,7 +599,7 @@ export class UsersService {
     return savedUser;
   }
 
-  async cancel(id: string) {
+  async cancel(id: string, actor?: User) {
     const user = await this.findOne(id);
 
     user.status = UserStatus.CANCELLED;
@@ -490,6 +607,8 @@ export class UsersService {
     const savedUser = await this.usersRepository.save(user);
 
     await this.auditLogsService.register({
+      userId: actor?.id || null,
+      userName: actor?.fullName || null,
       action: AuditAction.CANCEL_USER,
       entity: 'users',
       entityId: savedUser.id,

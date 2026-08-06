@@ -9,9 +9,11 @@ import {
   FileText,
   ImageIcon,
   PauseCircle,
+  Pencil,
   RefreshCw,
   Search,
   ShieldX,
+  Trash2,
   UserPlus,
   Users,
   X,
@@ -65,6 +67,25 @@ interface CreateInternalUserForm {
   userType: 'admin' | 'operator' | 'mechanic';
 }
 
+interface EditUserForm {
+  fullName: string;
+  email: string;
+  phone: string;
+  cpf: string;
+  rg: string;
+  birthDate: string;
+  birthPlace: string;
+  nationality: string;
+  ufscarNumber: string;
+  courseOrDepartment: string;
+  address: string;
+  racialIdentity: string;
+  indigenousPeople: string;
+  genderIdentity: string;
+  socialClass: string;
+  userType: string;
+}
+
 const initialInternalUserForm: CreateInternalUserForm = {
   fullName: '',
   email: '',
@@ -104,6 +125,23 @@ export default function UsersPage() {
   const [internalUserForm, setInternalUserForm] =
     useState<CreateInternalUserForm>(initialInternalUserForm);
 
+  const [internalUserPhotoFile, setInternalUserPhotoFile] =
+    useState<File | null>(null);
+  const [internalUserPhotoPreview, setInternalUserPhotoPreview] =
+    useState<string | null>(null);
+
+  const [editingUser, setEditingUser] = useState<User | null>(null);
+  const [editUserForm, setEditUserForm] = useState<EditUserForm | null>(null);
+  const [savingUser, setSavingUser] = useState(false);
+
+  const [editUserPhotoFile, setEditUserPhotoFile] =
+    useState<File | null>(null);
+  const [editUserPhotoPreview, setEditUserPhotoPreview] =
+    useState<string | null>(null);
+
+  const [userToDelete, setUserToDelete] = useState<User | null>(null);
+  const [deletingUser, setDeletingUser] = useState(false);
+
   async function loadUsers() {
     try {
       setLoading(true);
@@ -129,13 +167,27 @@ export default function UsersPage() {
 
   function openCreateInternalUserModal() {
     setInternalUserForm(initialInternalUserForm);
+    setInternalUserPhotoFile(null);
+
+    if (internalUserPhotoPreview) {
+      URL.revokeObjectURL(internalUserPhotoPreview);
+    }
+
+    setInternalUserPhotoPreview(null);
     setShowCreateInternalUserModal(true);
   }
 
   function closeCreateInternalUserModal() {
     if (creatingInternalUser) return;
+
+    if (internalUserPhotoPreview) {
+      URL.revokeObjectURL(internalUserPhotoPreview);
+    }
+
     setShowCreateInternalUserModal(false);
     setInternalUserForm(initialInternalUserForm);
+    setInternalUserPhotoFile(null);
+    setInternalUserPhotoPreview(null);
   }
 
   function updateInternalUserForm<K extends keyof CreateInternalUserForm>(
@@ -146,6 +198,40 @@ export default function UsersPage() {
       ...currentForm,
       [field]: value,
     }));
+  }
+
+  function handleInternalUserPhotoSelected(
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    const file = event.target.files?.[0];
+
+    if (!file) return;
+
+    const allowedTypes = [
+      'image/jpeg',
+      'image/jpg',
+      'image/png',
+      'image/webp',
+    ];
+
+    if (!allowedTypes.includes(file.type)) {
+      toast.warning('Selecione uma imagem JPG, PNG ou WEBP.');
+      event.target.value = '';
+      return;
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      toast.warning('A foto deve ter no máximo 5 MB.');
+      event.target.value = '';
+      return;
+    }
+
+    if (internalUserPhotoPreview) {
+      URL.revokeObjectURL(internalUserPhotoPreview);
+    }
+
+    setInternalUserPhotoFile(file);
+    setInternalUserPhotoPreview(URL.createObjectURL(file));
   }
 
   async function handleCreateInternalUser() {
@@ -167,7 +253,7 @@ export default function UsersPage() {
     try {
       setCreatingInternalUser(true);
 
-      await api.post('/users/internal', {
+      const response = await api.post('/users/internal', {
         fullName: internalUserForm.fullName.trim(),
         email: internalUserForm.email.trim(),
         phone: internalUserForm.phone.trim() || null,
@@ -176,6 +262,20 @@ export default function UsersPage() {
         password: internalUserForm.password,
         userType: internalUserForm.userType,
       });
+
+      const createdUserId =
+        response.data?.id ||
+        response.data?.user?.id;
+
+      if (internalUserPhotoFile && createdUserId) {
+        const formData = new FormData();
+        formData.append('file', internalUserPhotoFile);
+
+        await api.patch(
+          `/users/${createdUserId}/photo`,
+          formData,
+        );
+      }
 
       toast.success('Usuário interno criado com sucesso!');
       closeCreateInternalUserModal();
@@ -220,6 +320,182 @@ export default function UsersPage() {
         error?.response?.data?.message ||
           'Erro ao atualizar usuário.',
       );
+    }
+  }
+
+  function openEditUserModal(user: User) {
+    setEditingUser(user);
+    setEditUserPhotoFile(null);
+    setEditUserPhotoPreview(user.photoUrl || null);
+    setEditUserForm({
+      fullName: user.fullName || '',
+      email: user.email || '',
+      phone: user.phone || '',
+      cpf: user.cpf || '',
+      rg: user.rg || '',
+      birthDate: user.birthDate ? user.birthDate.slice(0, 10) : '',
+      birthPlace: user.birthPlace || '',
+      nationality: user.nationality || '',
+      ufscarNumber: user.ufscarNumber || '',
+      courseOrDepartment: user.courseOrDepartment || '',
+      address: user.address || '',
+      racialIdentity: user.racialIdentity || '',
+      indigenousPeople: user.indigenousPeople || '',
+      genderIdentity: user.genderIdentity || '',
+      socialClass: user.socialClass || '',
+      userType: user.userType,
+    });
+  }
+
+  function closeEditUserModal() {
+    if (savingUser) return;
+
+    if (
+      editUserPhotoPreview &&
+      editUserPhotoPreview.startsWith('blob:')
+    ) {
+      URL.revokeObjectURL(editUserPhotoPreview);
+    }
+
+    setEditingUser(null);
+    setEditUserForm(null);
+    setEditUserPhotoFile(null);
+    setEditUserPhotoPreview(null);
+  }
+
+  function updateEditUserForm<K extends keyof EditUserForm>(
+    field: K,
+    value: EditUserForm[K],
+  ) {
+    setEditUserForm((current) =>
+      current
+        ? {
+            ...current,
+            [field]: value,
+          }
+        : current,
+    );
+  }
+
+  function handleEditUserPhotoSelected(
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    const file = event.target.files?.[0];
+
+    if (!file) return;
+
+    const allowedTypes = [
+      'image/jpeg',
+      'image/jpg',
+      'image/png',
+      'image/webp',
+    ];
+
+    if (!allowedTypes.includes(file.type)) {
+      toast.warning('Selecione uma imagem JPG, PNG ou WEBP.');
+      event.target.value = '';
+      return;
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      toast.warning('A foto deve ter no máximo 5 MB.');
+      event.target.value = '';
+      return;
+    }
+
+    if (
+      editUserPhotoPreview &&
+      editUserPhotoPreview.startsWith('blob:')
+    ) {
+      URL.revokeObjectURL(editUserPhotoPreview);
+    }
+
+    setEditUserPhotoFile(file);
+    setEditUserPhotoPreview(URL.createObjectURL(file));
+  }
+
+  async function handleSaveUser() {
+    if (!editingUser || !editUserForm) return;
+
+    if (!editUserForm.fullName.trim()) {
+      toast.error('Informe o nome completo.');
+      return;
+    }
+
+    if (!editUserForm.email.trim()) {
+      toast.error('Informe o e-mail.');
+      return;
+    }
+
+    try {
+      setSavingUser(true);
+
+      await api.patch(`/users/${editingUser.id}`, {
+        fullName: editUserForm.fullName.trim(),
+        email: editUserForm.email.trim(),
+        phone: editUserForm.phone.trim() || null,
+        cpf: editUserForm.cpf.trim() || null,
+        rg: editUserForm.rg.trim() || null,
+        birthDate: editUserForm.birthDate || null,
+        birthPlace: editUserForm.birthPlace.trim() || null,
+        nationality: editUserForm.nationality.trim() || null,
+        ufscarNumber: editUserForm.ufscarNumber.trim() || null,
+        courseOrDepartment:
+          editUserForm.courseOrDepartment.trim() || null,
+        address: editUserForm.address.trim() || null,
+        racialIdentity: editUserForm.racialIdentity.trim() || null,
+        indigenousPeople:
+          editUserForm.racialIdentity === 'Indígena'
+            ? editUserForm.indigenousPeople.trim() || null
+            : null,
+        genderIdentity: editUserForm.genderIdentity.trim() || null,
+        socialClass: editUserForm.socialClass.trim() || null,
+        userType: editUserForm.userType,
+      });
+
+      if (editUserPhotoFile) {
+        const formData = new FormData();
+        formData.append('file', editUserPhotoFile);
+
+        await api.patch(
+          `/users/${editingUser.id}/photo`,
+          formData,
+        );
+      }
+
+      toast.success('Usuário atualizado com sucesso!');
+      closeEditUserModal();
+      setSelectedDetailsUser(null);
+      await loadUsers();
+    } catch (error: any) {
+      toast.error(
+        error?.response?.data?.message ||
+          'Erro ao atualizar usuário.',
+      );
+    } finally {
+      setSavingUser(false);
+    }
+  }
+
+  async function handleDeleteUser() {
+    if (!userToDelete) return;
+
+    try {
+      setDeletingUser(true);
+
+      await api.delete(`/users/${userToDelete.id}`);
+
+      toast.success('Usuário excluído com sucesso!');
+      setUserToDelete(null);
+      setSelectedDetailsUser(null);
+      await loadUsers();
+    } catch (error: any) {
+      toast.error(
+        error?.response?.data?.message ||
+          'Não foi possível excluir o usuário.',
+      );
+    } finally {
+      setDeletingUser(false);
     }
   }
 
@@ -443,6 +719,22 @@ export default function UsersPage() {
                             Ver dados
                           </button>
 
+                          <button
+                            onClick={() => openEditUserModal(user)}
+                            className="flex items-center gap-2 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-bold text-white transition hover:bg-indigo-700"
+                          >
+                            <Pencil size={15} />
+                            Editar
+                          </button>
+
+                          <button
+                            onClick={() => setUserToDelete(user)}
+                            className="flex items-center gap-2 rounded-xl bg-rose-700 px-3 py-2 text-xs font-bold text-white transition hover:bg-rose-800"
+                          >
+                            <Trash2 size={15} />
+                            Excluir
+                          </button>
+
                           {user.status !== 'approved' && (
                             <button
                               onClick={() => openActionModal(user, 'approve')}
@@ -514,6 +806,36 @@ export default function UsersPage() {
                 >
                   <X size={22} />
                 </button>
+              </div>
+
+              <div className="mb-6 flex flex-col items-center gap-3 rounded-2xl bg-slate-50 p-5">
+                <div className="h-28 w-28 overflow-hidden rounded-full border-4 border-white bg-slate-200 shadow">
+                  {internalUserPhotoPreview ? (
+                    <img
+                      src={internalUserPhotoPreview}
+                      alt="Pré-visualização da foto"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center text-slate-400">
+                      <Users size={38} />
+                    </div>
+                  )}
+                </div>
+
+                <label className="cursor-pointer rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white transition hover:bg-indigo-700">
+                  Escolher foto de perfil
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={handleInternalUserPhotoSelected}
+                    className="hidden"
+                  />
+                </label>
+
+                <p className="text-center text-xs text-slate-500">
+                  Opcional. Formatos JPG, PNG ou WEBP, até 5 MB.
+                </p>
               </div>
 
               <div className="grid gap-4 md:grid-cols-2">
@@ -636,6 +958,278 @@ export default function UsersPage() {
                   )} rounded-xl px-5 py-3 font-black text-white shadow-lg transition`}
                 >
                   {getActionConfirmText(selectedAction.action)}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {editingUser && editUserForm && (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/70 p-4">
+            <div className="max-h-[92vh] w-full max-w-5xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl">
+              <div className="mb-6 flex items-start justify-between gap-4">
+                <div>
+                  <h2 className="text-2xl font-black text-slate-900">
+                    Editar usuário
+                  </h2>
+                  <p className="mt-1 text-sm text-slate-500">
+                    Atualize os dados cadastrais de {editingUser.fullName}.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={closeEditUserModal}
+                  disabled={savingUser}
+                  className="rounded-xl p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <X size={22} />
+                </button>
+              </div>
+
+              <div className="mb-6 flex flex-col items-center gap-3 rounded-2xl bg-slate-50 p-5">
+                <div className="h-32 w-32 overflow-hidden rounded-full border-4 border-white bg-slate-200 shadow">
+                  {editUserPhotoPreview ? (
+                    <img
+                      src={editUserPhotoPreview}
+                      alt="Foto do usuário"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center text-slate-400">
+                      <Users size={42} />
+                    </div>
+                  )}
+                </div>
+
+                <label className="cursor-pointer rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white transition hover:bg-indigo-700">
+                  Alterar foto de perfil
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={handleEditUserPhotoSelected}
+                    className="hidden"
+                  />
+                </label>
+
+                <p className="text-center text-xs text-slate-500">
+                  Opcional. Formatos JPG, PNG ou WEBP, até 5 MB.
+                </p>
+              </div>
+
+              <div className="grid gap-4 md:grid-cols-2">
+                <FormField
+                  label="Nome completo"
+                  value={editUserForm.fullName}
+                  onChange={(value) => updateEditUserForm('fullName', value)}
+                />
+
+                <FormField
+                  label="E-mail"
+                  value={editUserForm.email}
+                  onChange={(value) => updateEditUserForm('email', value)}
+                  type="email"
+                />
+
+                <FormField
+                  label="Telefone"
+                  value={editUserForm.phone}
+                  onChange={(value) => updateEditUserForm('phone', value)}
+                />
+
+                <FormField
+                  label="CPF"
+                  value={editUserForm.cpf}
+                  onChange={(value) => updateEditUserForm('cpf', value)}
+                />
+
+                <FormField
+                  label="RG"
+                  value={editUserForm.rg}
+                  onChange={(value) => updateEditUserForm('rg', value)}
+                />
+
+                <FormField
+                  label="Data de nascimento"
+                  value={editUserForm.birthDate}
+                  onChange={(value) => updateEditUserForm('birthDate', value)}
+                  type="date"
+                />
+
+                <FormField
+                  label="Naturalidade"
+                  value={editUserForm.birthPlace}
+                  onChange={(value) => updateEditUserForm('birthPlace', value)}
+                />
+
+                <FormField
+                  label="Nacionalidade"
+                  value={editUserForm.nationality}
+                  onChange={(value) => updateEditUserForm('nationality', value)}
+                />
+
+                <FormField
+                  label="Nº UFSCar / RA / Matrícula"
+                  value={editUserForm.ufscarNumber}
+                  onChange={(value) =>
+                    updateEditUserForm('ufscarNumber', value)
+                  }
+                />
+
+                <FormField
+                  label="Curso / Departamento"
+                  value={editUserForm.courseOrDepartment}
+                  onChange={(value) =>
+                    updateEditUserForm('courseOrDepartment', value)
+                  }
+                />
+
+                <FormField
+                  label="Endereço / Moradia / Campus"
+                  value={editUserForm.address}
+                  onChange={(value) => updateEditUserForm('address', value)}
+                />
+
+                <FormField
+                  label="Identidade racial"
+                  value={editUserForm.racialIdentity}
+                  onChange={(value) =>
+                    updateEditUserForm('racialIdentity', value)
+                  }
+                />
+
+                {editUserForm.racialIdentity === 'Indígena' && (
+                  <FormField
+                    label="Povo indígena"
+                    value={editUserForm.indigenousPeople}
+                    onChange={(value) =>
+                      updateEditUserForm('indigenousPeople', value)
+                    }
+                  />
+                )}
+
+                <FormField
+                  label="Identidade de gênero"
+                  value={editUserForm.genderIdentity}
+                  onChange={(value) =>
+                    updateEditUserForm('genderIdentity', value)
+                  }
+                />
+
+                <FormField
+                  label="Classe social"
+                  value={editUserForm.socialClass}
+                  onChange={(value) =>
+                    updateEditUserForm('socialClass', value)
+                  }
+                />
+
+                <div>
+                  <label className="mb-2 block text-xs font-black uppercase tracking-wide text-slate-500">
+                    Tipo de usuário
+                  </label>
+
+                  <select
+                    value={editUserForm.userType}
+                    onChange={(e) =>
+                      updateEditUserForm('userType', e.target.value)
+                    }
+                    className="h-12 w-full rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
+                  >
+                    <option value="student">Discente</option>
+                    <option value="teacher">Docente</option>
+                    <option value="staff">Servidor</option>
+                    <option value="outsourced_worker">Terceirizado</option>
+                    <option value="operator">Operador</option>
+                    <option value="mechanic">Mecânico</option>
+                    <option value="admin">Administrador</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="mt-6 flex justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={closeEditUserModal}
+                  disabled={savingUser}
+                  className="rounded-xl bg-slate-100 px-5 py-3 font-bold text-slate-700 transition hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  Cancelar
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleSaveUser}
+                  disabled={savingUser}
+                  className="flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-3 font-black text-white shadow-lg shadow-indigo-950/20 transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <Pencil size={18} />
+                  {savingUser ? 'Salvando...' : 'Salvar alterações'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {userToDelete && (
+          <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/70 p-4">
+            <div className="w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl">
+              <div className="mb-5 flex items-start justify-between gap-4">
+                <div>
+                  <h2 className="text-2xl font-black text-rose-700">
+                    Excluir usuário
+                  </h2>
+                  <p className="mt-1 text-sm text-slate-500">
+                    Esta ação é permanente e não pode ser desfeita.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setUserToDelete(null)}
+                  disabled={deletingUser}
+                  className="rounded-xl p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <X size={22} />
+                </button>
+              </div>
+
+              <div className="rounded-2xl border border-rose-100 bg-rose-50 p-4">
+                <p className="text-sm text-rose-700">
+                  Você está prestes a excluir:
+                </p>
+                <p className="mt-2 font-black text-slate-900">
+                  {userToDelete.fullName}
+                </p>
+                <p className="text-sm font-semibold text-slate-600">
+                  {userToDelete.email}
+                </p>
+              </div>
+
+              <p className="mt-4 text-sm leading-relaxed text-slate-600">
+                A exclusão pode ser bloqueada pelo servidor quando o usuário
+                possuir empréstimos, solicitações, ocorrências ou outros
+                registros que precisam permanecer no histórico.
+              </p>
+
+              <div className="mt-6 flex justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => setUserToDelete(null)}
+                  disabled={deletingUser}
+                  className="rounded-xl bg-slate-100 px-5 py-3 font-bold text-slate-700 transition hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  Não excluir
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleDeleteUser}
+                  disabled={deletingUser}
+                  className="flex items-center gap-2 rounded-xl bg-rose-700 px-5 py-3 font-black text-white shadow-lg shadow-rose-950/20 transition hover:bg-rose-800 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <Trash2 size={18} />
+                  {deletingUser ? 'Excluindo...' : 'Excluir permanentemente'}
                 </button>
               </div>
             </div>

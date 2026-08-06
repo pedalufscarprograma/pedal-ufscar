@@ -3,12 +3,21 @@ import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
 import {
+  Ban,
+  Bike,
+  CheckCircle2,
+  ClipboardCheck,
   ClipboardList,
   Download,
+  FileCheck2,
   History,
+  Pencil,
   Printer,
   RefreshCw,
   Search,
+  ShieldX,
+  Trash2,
+  UserPlus,
   Users,
   Wrench,
 } from 'lucide-react';
@@ -272,9 +281,7 @@ export default function AuditLogsPage() {
                       </td>
 
                       <td className="px-6 py-5">
-                        <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-black text-slate-700">
-                          {translateAction(log.action)}
-                        </span>
+                        <ActionBadge action={log.action} />
                       </td>
 
                       <td className="px-6 py-5 text-sm text-slate-600">
@@ -333,12 +340,17 @@ function StatsCard({
 function translateAction(action: string) {
   const map: Record<string, string> = {
     CREATE_USER: 'Usuário criado',
+    UPDATE_USER: 'Usuário atualizado',
     APPROVE_USER: 'Usuário aprovado',
     SUSPEND_USER: 'Usuário suspenso',
     BLOCK_USER: 'Usuário bloqueado',
     CANCEL_USER: 'Usuário cancelado',
+    DELETE_USER: 'Usuário excluído',
+
+    ACCEPT_TERMS: 'Termos aceitos',
 
     CREATE_EQUIPMENT: 'Equipamento criado',
+    UPDATE_EQUIPMENT: 'Equipamento atualizado',
 
     CREATE_LOAN: 'Empréstimo criado',
     RETURN_LOAN: 'Devolução registrada',
@@ -347,7 +359,102 @@ function translateAction(action: string) {
     FINISH_MAINTENANCE: 'Manutenção finalizada',
   };
 
-  return map[action] || action;
+  return map[action] || formatUnknownAction(action);
+}
+
+function formatUnknownAction(action: string) {
+  return action
+    .toLowerCase()
+    .split('_')
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
+}
+
+function getActionPresentation(action: string) {
+  const map: Record<
+    string,
+    {
+      className: string;
+      icon: React.ReactNode;
+    }
+  > = {
+    CREATE_USER: {
+      className: 'bg-emerald-100 text-emerald-700',
+      icon: <UserPlus size={14} />,
+    },
+    UPDATE_USER: {
+      className: 'bg-blue-100 text-blue-700',
+      icon: <Pencil size={14} />,
+    },
+    APPROVE_USER: {
+      className: 'bg-green-100 text-green-700',
+      icon: <CheckCircle2 size={14} />,
+    },
+    SUSPEND_USER: {
+      className: 'bg-amber-100 text-amber-700',
+      icon: <ShieldX size={14} />,
+    },
+    BLOCK_USER: {
+      className: 'bg-red-100 text-red-700',
+      icon: <Ban size={14} />,
+    },
+    CANCEL_USER: {
+      className: 'bg-slate-200 text-slate-700',
+      icon: <ShieldX size={14} />,
+    },
+    DELETE_USER: {
+      className: 'bg-rose-100 text-rose-700',
+      icon: <Trash2 size={14} />,
+    },
+    ACCEPT_TERMS: {
+      className: 'bg-cyan-100 text-cyan-700',
+      icon: <FileCheck2 size={14} />,
+    },
+    CREATE_EQUIPMENT: {
+      className: 'bg-indigo-100 text-indigo-700',
+      icon: <Bike size={14} />,
+    },
+    UPDATE_EQUIPMENT: {
+      className: 'bg-violet-100 text-violet-700',
+      icon: <Pencil size={14} />,
+    },
+    CREATE_LOAN: {
+      className: 'bg-sky-100 text-sky-700',
+      icon: <ClipboardList size={14} />,
+    },
+    RETURN_LOAN: {
+      className: 'bg-teal-100 text-teal-700',
+      icon: <ClipboardCheck size={14} />,
+    },
+    CREATE_MAINTENANCE: {
+      className: 'bg-orange-100 text-orange-700',
+      icon: <Wrench size={14} />,
+    },
+    FINISH_MAINTENANCE: {
+      className: 'bg-lime-100 text-lime-700',
+      icon: <CheckCircle2 size={14} />,
+    },
+  };
+
+  return (
+    map[action] || {
+      className: 'bg-slate-100 text-slate-700',
+      icon: <History size={14} />,
+    }
+  );
+}
+
+function ActionBadge({ action }: { action: string }) {
+  const presentation = getActionPresentation(action);
+
+  return (
+    <span
+      className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-black ${presentation.className}`}
+    >
+      {presentation.icon}
+      {translateAction(action)}
+    </span>
+  );
 }
 
 function translateEntity(entity: string) {

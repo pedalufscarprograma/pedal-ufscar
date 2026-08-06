@@ -107,6 +107,7 @@ export class LostReportsService {
       type: dto.type,
       description: dto.description,
       occurrenceDocumentUrl: dto.occurrenceDocumentUrl || null,
+      occurrenceDocumentPublicId: dto.occurrenceDocumentPublicId || null,
       status: LostReportStatus.PENDING,
       adminNotes: null,
     });

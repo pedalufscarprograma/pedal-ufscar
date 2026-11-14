@@ -9,6 +9,7 @@ import ptBR from 'i18n-iso-countries/langs/pt.json';
 import { toast } from 'sonner';
 
 import {
+  AlertTriangle,
   Bike,
   Camera,
   Eye,
@@ -182,8 +183,9 @@ const indigenousPeopleOptions: IndigenousPeopleOption[] = [
 type DocumentType =
   | 'rg_cin'
   | 'ra_identidade_funcional'
-  | 'comprovante_endereco';
-
+  | 'atestado_matricula'
+  | 'comprovante_endereco'
+  | 'declaracao_residencia';
 
 interface CountryOption {
   value: string;
@@ -230,7 +232,6 @@ const nationalityMap: Record<string, string> = {
   ZA: 'Sul-africana',
 };
 
-
 function getNationality(countryCode: string, countryName: string) {
   return nationalityMap[countryCode] || `Natural de ${countryName}`;
 }
@@ -275,7 +276,7 @@ export default function PublicRegisterPage() {
 
   const [racialIdentity, setRacialIdentity] = useState('');
   const [indigenousPeople, setIndigenousPeople] =
-  useState<IndigenousPeopleOption | null>(null);
+    useState<IndigenousPeopleOption | null>(null);
   const [genderIdentity, setGenderIdentity] = useState('');
   const [socialClass, setSocialClass] = useState('');
 
@@ -286,7 +287,14 @@ export default function PublicRegisterPage() {
 
   const [rgCinFile, setRgCinFile] = useState<File | null>(null);
   const [raFile, setRaFile] = useState<File | null>(null);
+  const [enrollmentCertificateFile, setEnrollmentCertificateFile] =
+    useState<File | null>(null);
   const [addressFile, setAddressFile] = useState<File | null>(null);
+  const [residenceInOwnName, setResidenceInOwnName] = useState<'yes' | 'no'>(
+    'yes',
+  );
+  const [residenceDeclarationFile, setResidenceDeclarationFile] =
+    useState<File | null>(null);
 
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -317,7 +325,7 @@ export default function PublicRegisterPage() {
     ];
 
     if (!allowedTypes.includes(file.type)) {
-      toast.warning('Envie apenas PDF, JPG ou PNG.');
+      toast.warning('Envie apenas PDF, JPG, JPEG ou PNG.');
       return false;
     }
 
@@ -449,8 +457,20 @@ export default function PublicRegisterPage() {
       return;
     }
 
+    if (userType === 'student' && !enrollmentCertificateFile) {
+      toast.warning('Envie o atestado de matrícula.');
+      return;
+    }
+
     if (!addressFile) {
       toast.warning('Envie o comprovante de endereço.');
+      return;
+    }
+
+    if (residenceInOwnName === 'no' && !residenceDeclarationFile) {
+      toast.warning(
+        'Envie a declaração de residência escrita de próprio punho e assinada pelo titular do comprovante.',
+      );
       return;
     }
 
@@ -469,8 +489,12 @@ export default function PublicRegisterPage() {
         ufscarNumber,
         courseOrDepartment,
         address,
+        residenceProofInOwnName: residenceInOwnName === 'yes',
         racialIdentity,
-        indigenousPeople: racialIdentity === 'Indígena'? indigenousPeople?.value: undefined,
+        indigenousPeople:
+          racialIdentity === 'Indígena'
+            ? indigenousPeople?.value
+            : undefined,
         genderIdentity,
         socialClass,
         userType,
@@ -509,12 +533,31 @@ export default function PublicRegisterPage() {
         'ra_identidade_funcional',
         raFile,
       );
+
+      if (userType === 'student' && enrollmentCertificateFile) {
+        await uploadUserDocument(
+          userId,
+          token,
+          'atestado_matricula',
+          enrollmentCertificateFile,
+        );
+      }
+
       await uploadUserDocument(
         userId,
         token,
         'comprovante_endereco',
         addressFile,
       );
+
+      if (residenceInOwnName === 'no' && residenceDeclarationFile) {
+        await uploadUserDocument(
+          userId,
+          token,
+          'declaracao_residencia',
+          residenceDeclarationFile,
+        );
+      }
 
       setRegistered(true);
 
@@ -557,8 +600,8 @@ export default function PublicRegisterPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-100 px-4 py-8">
-      <div className="mx-auto max-w-md">
+    <div className="min-h-screen overflow-x-hidden bg-slate-100 px-4 py-8">
+      <div className="mx-auto w-full max-w-md">
         <div className="mb-6 text-center">
           <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-3xl bg-indigo-600 text-white shadow-lg shadow-indigo-950/20">
             <Bike size={34} />
@@ -575,9 +618,9 @@ export default function PublicRegisterPage() {
 
         <form
           onSubmit={handleRegister}
-          className="rounded-3xl bg-white p-6 shadow-lg shadow-slate-200/60"
+          className="w-full overflow-hidden rounded-3xl bg-white p-5 sm:p-6 shadow-lg shadow-slate-200/60"
         >
-          <div className="grid gap-4">
+          <div className="grid min-w-0 gap-4">
             <div className="flex flex-col items-center gap-3">
               <div className="h-28 w-28 overflow-hidden rounded-full border-4 border-slate-200 bg-slate-100">
                 {photoPreview ? (
@@ -649,8 +692,6 @@ export default function PublicRegisterPage() {
                     <span>{country.label}</span>
                   </div>
                 )}
-
-
                 noOptionsMessage={() => 'Nenhum país encontrado'}
                 styles={{
                   control: (base) => ({
@@ -677,7 +718,17 @@ export default function PublicRegisterPage() {
               className="h-12 rounded-xl border border-slate-200 bg-slate-100 px-4 text-sm font-semibold text-slate-600 outline-none"
             />
 
-            <select value={userType} onChange={(e) => setUserType(e.target.value)} required className="h-12 rounded-xl border border-slate-200 bg-white px-4 text-sm outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100">
+            <select
+              value={userType}
+              onChange={(e) => {
+                setUserType(e.target.value);
+                if (e.target.value !== 'student') {
+                  setEnrollmentCertificateFile(null);
+                }
+              }}
+              required
+              className="h-12 rounded-xl border border-slate-200 bg-white px-4 text-sm outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
+            >
               <option value="student">Discente</option>
               <option value="teacher">Docente</option>
               <option value="staff">Servidor</option>
@@ -690,14 +741,14 @@ export default function PublicRegisterPage() {
 
             <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Endereço / Moradia / Campus *" required className="h-12 rounded-xl border border-slate-200 px-4 text-sm outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100" />
 
-            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+            <div className="min-w-0 rounded-2xl border border-slate-200 bg-slate-50 p-4">
               <div className="mb-3 flex items-center gap-2 text-sm font-black text-slate-700">
                 <FileText size={18} />
                 Documentos obrigatórios
               </div>
 
-              <div className="grid gap-3">
-                <label className="grid gap-1">
+              <div className="grid min-w-0 gap-3">
+                <label className="grid min-w-0 gap-1">
                   <span className="text-xs font-bold text-slate-600">
                     RG, CIN, CRNM *
                   </span>
@@ -706,7 +757,7 @@ export default function PublicRegisterPage() {
                     accept=".pdf,image/jpeg,image/png,image/jpg"
                     onChange={(e) => handleDocumentSelected(e, setRgCinFile)}
                     required
-                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                    className="w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
                   />
                   {rgCinFile && (
                     <span className="text-xs text-green-700">
@@ -715,7 +766,7 @@ export default function PublicRegisterPage() {
                   )}
                 </label>
 
-                <label className="grid gap-1">
+                <label className="grid min-w-0 gap-1">
                   <span className="text-xs font-bold text-slate-600">
                     RA ou Identidade Funcional *
                   </span>
@@ -724,7 +775,7 @@ export default function PublicRegisterPage() {
                     accept=".pdf,image/jpeg,image/png,image/jpg"
                     onChange={(e) => handleDocumentSelected(e, setRaFile)}
                     required
-                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                    className="w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
                   />
                   {raFile && (
                     <span className="text-xs text-green-700">
@@ -733,7 +784,32 @@ export default function PublicRegisterPage() {
                   )}
                 </label>
 
-                <label className="grid gap-1">
+                {userType === 'student' && (
+                  <label className="grid min-w-0 gap-1 rounded-xl border border-indigo-200 bg-indigo-50/70 p-3">
+                    <span className="text-xs font-bold text-indigo-900">
+                      Atestado de Matrícula (obrigatório para discentes) *
+                    </span>
+                    <span className="text-[11px] leading-relaxed text-indigo-700">
+                      O RA identifica o estudante, enquanto o atestado comprova sua matrícula ativa. Formatos aceitos: PDF, JPG, JPEG ou PNG.
+                    </span>
+                    <input
+                      type="file"
+                      accept=".pdf,image/jpeg,image/png,image/jpg"
+                      onChange={(e) =>
+                        handleDocumentSelected(e, setEnrollmentCertificateFile)
+                      }
+                      required
+                      className="mt-1 w-full min-w-0 rounded-xl border border-indigo-200 bg-white px-3 py-2 text-sm"
+                    />
+                    {enrollmentCertificateFile && (
+                      <span className="text-xs font-semibold text-green-700">
+                        Arquivo selecionado: {enrollmentCertificateFile.name}
+                      </span>
+                    )}
+                  </label>
+                )}
+
+                <label className="grid min-w-0 gap-1">
                   <span className="text-xs font-bold text-slate-600">
                     Comprovante de endereço do último mês *
                   </span>
@@ -742,7 +818,7 @@ export default function PublicRegisterPage() {
                     accept=".pdf,image/jpeg,image/png,image/jpg"
                     onChange={(e) => handleDocumentSelected(e, setAddressFile)}
                     required
-                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                    className="w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
                   />
                   {addressFile && (
                     <span className="text-xs text-green-700">
@@ -750,6 +826,99 @@ export default function PublicRegisterPage() {
                     </span>
                   )}
                 </label>
+
+                <div className="mt-1 grid min-w-0 gap-2 rounded-xl border border-slate-200 bg-white p-3">
+                  <span className="text-xs font-bold text-slate-700">
+                    O comprovante de residência está em seu nome? *
+                  </span>
+
+                  <div className="flex items-center gap-6">
+                    <label className="flex cursor-pointer items-center gap-2 text-sm font-semibold text-slate-700">
+                      <input
+                        type="radio"
+                        name="residenceInOwnName"
+                        value="yes"
+                        checked={residenceInOwnName === 'yes'}
+                        onChange={() => {
+                          setResidenceInOwnName('yes');
+                          setResidenceDeclarationFile(null);
+                        }}
+                        className="h-4 w-4 text-indigo-600"
+                      />
+                      Sim
+                    </label>
+
+                    <label className="flex cursor-pointer items-center gap-2 text-sm font-semibold text-slate-700">
+                      <input
+                        type="radio"
+                        name="residenceInOwnName"
+                        value="no"
+                        checked={residenceInOwnName === 'no'}
+                        onChange={() => setResidenceInOwnName('no')}
+                        className="h-4 w-4 text-indigo-600"
+                      />
+                      Não
+                    </label>
+                  </div>
+
+                  {residenceInOwnName === 'no' && (
+                    <div className="mt-2 grid min-w-0 gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3">
+                      <div className="flex items-start gap-2 text-xs font-bold text-amber-900">
+                        <AlertTriangle
+                          size={16}
+                          className="mt-0.5 shrink-0 text-amber-600"
+                        />
+                        <span>
+                          Declaração adicional obrigatória: como o comprovante não está em seu nome, anexe uma Declaração de Residência que atenda a todos os itens abaixo:
+                        </span>
+                      </div>
+
+                      <ol className="ml-5 list-decimal space-y-1 text-[11px] leading-relaxed text-amber-900">
+                        <li>
+                          Ser escrita de próprio punho pela pessoa cujo nome aparece no comprovante.
+                        </li>
+                        <li>
+                          Confirmar que você reside no endereço informado.
+                        </li>
+                        <li>
+                          Conter o nome completo do titular do comprovante.
+                        </li>
+                        <li>
+                          Conter o seu nome completo (pessoa que está solicitando o cadastro).
+                        </li>
+                        <li>
+                          Conter o endereço completo da residência.
+                        </li>
+                        <li>
+                          Conter data e assinatura do declarante.
+                        </li>
+                      </ol>
+
+                      <label className="mt-1 grid min-w-0 gap-1">
+                        <span className="text-xs font-bold text-amber-950">
+                          Declaração de Residência assinada (PDF, JPG, JPEG ou PNG) *
+                        </span>
+                        <input
+                          type="file"
+                          accept=".pdf,image/jpeg,image/png,image/jpg"
+                          onChange={(e) =>
+                            handleDocumentSelected(
+                              e,
+                              setResidenceDeclarationFile,
+                            )
+                          }
+                          required
+                          className="w-full min-w-0 rounded-xl border border-amber-300 bg-white px-3 py-2 text-sm"
+                        />
+                        {residenceDeclarationFile && (
+                          <span className="text-xs font-semibold text-green-700">
+                            Arquivo selecionado: {residenceDeclarationFile.name}
+                          </span>
+                        )}
+                      </label>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -809,7 +978,6 @@ export default function PublicRegisterPage() {
                 </p>
               </div>
             )}
-
 
             <select value={genderIdentity} onChange={(e) => setGenderIdentity(e.target.value)} required className="h-12 rounded-xl border border-slate-200 bg-white px-4 text-sm outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100">
               <option value="">Auto identificação de gênero *</option>

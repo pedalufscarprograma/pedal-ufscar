@@ -1,4 +1,12 @@
-import { Body, Controller, Get, Param, Patch, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Patch,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -27,7 +35,11 @@ export class SettingsController {
 
   @Roles(UserType.ADMIN)
   @Patch(':key')
-  update(@Param('key') key: string, @Body() dto: UpdateSettingDto) {
-    return this.settingsService.update(key, dto);
+  update(
+    @Param('key') key: string,
+    @Body() dto: UpdateSettingDto,
+    @Req() req: any,
+  ) {
+    return this.settingsService.update(key, dto, req?.user);
   }
 }

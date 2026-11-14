@@ -1,8 +1,7 @@
 import { io } from 'socket.io-client';
+import { resolveApiBaseUrl } from '../api/api';
 
-const socketUrl =
-  import.meta.env.VITE_API_URL ||
-  'https://pedal-ufscar-backend-diug.onrender.com';
+const socketUrl = resolveApiBaseUrl();
 
 export const socket = io(socketUrl, {
   autoConnect: false,

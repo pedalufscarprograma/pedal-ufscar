@@ -23,4 +23,8 @@ export class CreateAuditLogDto {
 
   @IsString()
   description!: string;
+
+  @IsOptional()
+  @IsString()
+  result?: string;
 }

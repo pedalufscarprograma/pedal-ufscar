@@ -1,6 +1,7 @@
 import {
   IsBoolean,
   IsDateString,
+  IsNotEmpty,
   IsOptional,
   IsString,
   IsUUID,
@@ -13,12 +14,25 @@ export class CreateLoanDto {
   @IsUUID()
   equipmentId!: string;
 
-  @IsDateString()
-  expectedReturnDate!: string;
+  @IsNotEmpty({
+    message: 'É obrigatório selecionar um capacete disponível para o empréstimo.',
+  })
+  @IsString()
+  helmetId!: string;
+
+  @IsNotEmpty({
+    message: 'É obrigatório selecionar uma trava disponível para o empréstimo.',
+  })
+  @IsString()
+  lockId!: string;
 
   @IsOptional()
+  @IsDateString()
+  expectedReturnDate?: string;
+
+  @IsNotEmpty({ message: 'Informe a finalidade do empréstimo.' })
   @IsString()
-  purpose?: string;
+  purpose!: string;
 
   @IsOptional()
   @IsString()

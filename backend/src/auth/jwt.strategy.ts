@@ -31,7 +31,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   async validate(payload: JwtPayload) {
-    const user = await this.usersService.findOne(payload.sub);
+    const user = this.usersService.findOneForAuth
+      ? await this.usersService.findOneForAuth(payload.sub)
+      : await this.usersService.findOne(payload.sub);
 
     if (!user) {
       throw new UnauthorizedException('Usuário inválido.');

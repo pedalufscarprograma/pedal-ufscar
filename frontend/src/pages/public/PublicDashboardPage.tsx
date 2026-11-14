@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 
 import { api } from '../../api/api';
+import { getThumbnailUrl } from '../../utils/cloudinaryImage';
 
 interface User {
   id: string;
@@ -55,6 +56,9 @@ interface LoanRequest {
   expectedReturnDate: string;
   status: string;
   purpose: string | null;
+  notes?: string | null;
+  adminNotes?: string | null;
+  reviewedAt?: string | null;
   createdAt: string;
   pickupDate: string | null;
   pickupStartTime: string | null;
@@ -215,6 +219,9 @@ export default function PublicDashboardPage() {
   const [selectedLoan, setSelectedLoan] = useState<Loan | null>(null);
   const [acceptedTerm, setAcceptedTerm] = useState(false);
   const [savingSignature, setSavingSignature] = useState(false);
+  const [selectedSignedTermLoan, setSelectedSignedTermLoan] =
+    useState<Loan | null>(null);
+  const [loadingSignedTerm, setLoadingSignedTerm] = useState(false);
 
   const [selectedProfilePhoto, setSelectedProfilePhoto] =
     useState<string | null>(null);
@@ -226,6 +233,15 @@ export default function PublicDashboardPage() {
   const [reportDescription, setReportDescription] = useState('');
   const [reportFile, setReportFile] = useState<File | null>(null);
   const [sendingReport, setSendingReport] = useState(false);
+
+  const [selectedBikeToRequest, setSelectedBikeToRequest] =
+    useState<Equipment | null>(null);
+  const [requestPurpose, setRequestPurpose] = useState('');
+  const [requestNotes, setRequestNotes] = useState('');
+  const [submittingBikeRequest, setSubmittingBikeRequest] = useState(false);
+
+  const realtimeTimerRef = useRef<number | null>(null);
+  const inFlightLoadRef = useRef<Promise<void> | null>(null);
 
   const availableBikes = useMemo(
     () =>
@@ -330,65 +346,80 @@ export default function PublicDashboardPage() {
     }
   }
 
-  async function loadData() {
+  async function loadData(silent = false) {
     const currentUser = loadUser();
 
     if (!currentUser) return;
 
-    try {
-      setLoading(true);
-
-      const [
-        equipmentsResponse,
-        requestsResponse,
-        loansResponse,
-        notificationsResponse,
-        lostReportsResponse,
-        operatingHoursResponse,
-      ] = await Promise.all([  
-        api.get('/equipments/available'),
-        api.get('/loan-requests'),
-        api.get('/loans'),
-        api.get(`/notifications/user/${currentUser.id}`),
-        api.get('/lost-reports'),
-        api.get('/operating-hours'),
-      ]);
-
-      setEquipments(equipmentsResponse.data);
-
-      setRequests(
-        requestsResponse.data.filter(
-          (request: LoanRequest & { user?: User }) =>
-            request.user?.id === currentUser.id,
-        ),
-      );
-
-      setLoans(
-        loansResponse.data.filter(
-          (loan: Loan & { user?: User }) =>
-            loan.user?.id === currentUser.id,
-        ),
-      );
-
-      setNotifications(notificationsResponse.data);
-      setLostReports(
-        lostReportsResponse.data.filter(
-          (report: any) =>
-            report.loan?.user?.id === currentUser.id,
-        ),
-      );
-      setOperatingHours(operatingHoursResponse.data);
-
-    } catch (error: any) {
-      toast.error(
-        error?.response?.data?.message || 'Erro ao carregar dados.',
-      );
-    } finally {
-      setLoading(false);
+    if (inFlightLoadRef.current) {
+      return inFlightLoadRef.current;
     }
+
+    const run = async () => {
+      try {
+        if (!silent) {
+          setLoading(true);
+        }
+
+        const [
+          equipmentsResponse,
+          requestsResponse,
+          loansResponse,
+          notificationsResponse,
+          lostReportsResponse,
+          operatingHoursResponse,
+        ] = await Promise.all([
+          api.get('/equipments/available'),
+          api.get('/loan-requests'),
+          api.get('/loans'),
+          api.get(`/notifications/user/${currentUser.id}`),
+          api.get('/lost-reports'),
+          api.get('/operating-hours'),
+        ]);
+
+        setEquipments(equipmentsResponse.data);
+
+        setRequests(
+          requestsResponse.data.filter(
+            (request: LoanRequest & { user?: User }) =>
+              request.user?.id === currentUser.id,
+          ),
+        );
+
+        setLoans(
+          loansResponse.data.filter(
+            (loan: Loan & { user?: User }) =>
+              loan.user?.id === currentUser.id,
+          ),
+        );
+
+        setNotifications(notificationsResponse.data);
+        setLostReports(
+          lostReportsResponse.data.filter(
+            (report: any) =>
+              report.loan?.user?.id === currentUser.id,
+          ),
+        );
+        setOperatingHours(operatingHoursResponse.data);
+      } catch (error: any) {
+        if (!silent) {
+          toast.error(
+            error?.response?.data?.message || 'Erro ao carregar dados.',
+          );
+        }
+      } finally {
+        if (!silent) {
+          setLoading(false);
+        }
+        inFlightLoadRef.current = null;
+      }
+    };
+
+    inFlightLoadRef.current = run();
+    return inFlightLoadRef.current;
   }
 
-  async function handleRequestBike(equipment: Equipment) {
+  function handleRequestBike(equipment: Equipment) {
     if (!user) return;
 
     if (!user.termsAccepted) {
@@ -399,33 +430,59 @@ export default function PublicDashboardPage() {
       return;
     }
 
-    const purpose =
-      prompt(
-        `Informe a finalidade do uso da bicicleta ${equipment.code}:`,
-        'Deslocamento no campus.',
-      ) || 'Deslocamento no campus.';
+    setSelectedBikeToRequest(equipment);
+    setRequestPurpose('');
+    setRequestNotes('');
+  }
+
+  function closeRequestBikeModal() {
+    setSelectedBikeToRequest(null);
+    setRequestPurpose('');
+    setRequestNotes('');
+  }
+
+  async function submitBikeRequest() {
+    if (!user || !selectedBikeToRequest) return;
+
+    const trimmedPurpose = requestPurpose.trim();
+    if (!trimmedPurpose) {
+      toast.warning(
+        'Informe a finalidade do empréstimo (por que você precisa da bicicleta).',
+      );
+      return;
+    }
 
     try {
+      setSubmittingBikeRequest(true);
+
       await api.post('/loan-requests', {
         userId: user.id,
-        equipmentId: equipment.id,
-        purpose,
+        equipmentId: selectedBikeToRequest.id,
+        purpose: trimmedPurpose,
+        notes: requestNotes.trim() || undefined,
       });
 
       toast.success('Solicitação enviada com sucesso!');
+      closeRequestBikeModal();
       changeTab('requests');
       await loadData();
     } catch (error: any) {
       toast.error(
         error?.response?.data?.message || 'Erro ao solicitar bicicleta.',
       );
+    } finally {
+      setSubmittingBikeRequest(false);
     }
   }
 
   async function markNotificationAsRead(notificationId: string) {
     try {
       await api.patch(`/notifications/${notificationId}/read`);
-      await loadData();
+      setNotifications((prev) =>
+        prev.map((item) =>
+          item.id === notificationId ? { ...item, isRead: true } : item,
+        ),
+      );
     } catch (error: any) {
       toast.error(
         error?.response?.data?.message ||
@@ -439,7 +496,9 @@ export default function PublicDashboardPage() {
 
     try {
       await api.patch(`/notifications/user/${user.id}/read-all`);
-      await loadData();
+      setNotifications((prev) =>
+        prev.map((item) => ({ ...item, isRead: true })),
+      );
       toast.success('Notificações marcadas como lidas.');
     } catch (error: any) {
       toast.error(
@@ -504,13 +563,31 @@ export default function PublicDashboardPage() {
   }
 
   function openRenewalModal(loan: Loan) {
-  setSelectedRenewalLoan(loan);
-  setRenewalReason('');
-}
+    setSelectedRenewalLoan(loan);
+    setRenewalReason('');
+  }
 
   function closeRenewalModal() {
     setSelectedRenewalLoan(null);
     setRenewalReason('');
+  }
+
+  async function openSignedTermModal(loan: Loan) {
+    setSelectedSignedTermLoan(loan);
+
+    if (loan.signatureImage && loan.responsibilityTermText) {
+      return;
+    }
+
+    try {
+      setLoadingSignedTerm(true);
+      const response = await api.get<Loan>(`/loans/${loan.id}`);
+      setSelectedSignedTermLoan(response.data);
+    } catch {
+      toast.error('Não foi possível carregar o termo assinado.');
+    } finally {
+      setLoadingSignedTerm(false);
+    }
   }
 
   async function handleCancelRequest(request: LoanRequest) {
@@ -816,34 +893,70 @@ export default function PublicDashboardPage() {
 useEffect(() => {
   if (!user) return;
 
-  socket.connect();
+  const registerCurrentUser = () => {
+    socket.emit('register-user', {
+      userId: user.id,
+    });
+  };
 
-  socket.emit('register-user', {
-    userId: user.id,
-  });
+  const scheduleRealtimeRefresh = () => {
+    if (realtimeTimerRef.current !== null) {
+      window.clearTimeout(realtimeTimerRef.current);
+    }
 
-  socket.on('notifications.updated', () => {
-    loadData();
-  });
+    realtimeTimerRef.current = window.setTimeout(() => {
+      realtimeTimerRef.current = null;
+      loadData(true);
+    }, 200);
+  };
 
-  socket.on('dashboard.updated', () => {
-    loadData();
-  });
-
-  socket.on('user.notification.sound', (notification) => {
+  const handleUserSound = (notification: any) => {
     playUserNotificationSound();
 
     if (notification?.title) {
-      toast.success(notification.title);
+      const isWarningOrRejection =
+        notification.type?.includes('rejected') ||
+        notification.type?.includes('expired') ||
+        notification.type?.includes('late') ||
+        notification.type?.includes('suspended');
+
+      if (isWarningOrRejection) {
+        toast.error(notification.title, {
+          description: notification.message,
+          duration: 8000,
+        });
+      } else {
+        toast.success(notification.title, {
+          description: notification.message,
+          duration: 6000,
+        });
+      }
     }
 
-    loadData();
-  });
+    scheduleRealtimeRefresh();
+  };
+
+  socket.connect();
+  registerCurrentUser();
+
+  socket.on('connect', registerCurrentUser);
+  socket.on('notifications.updated', scheduleRealtimeRefresh);
+  socket.on('dashboard.updated', scheduleRealtimeRefresh);
+  socket.on('loan-requests.updated', scheduleRealtimeRefresh);
+  socket.on('loan-renewals.updated', scheduleRealtimeRefresh);
+  socket.on('user.notification.sound', handleUserSound);
 
   return () => {
-    socket.off('notifications.updated');
-    socket.off('dashboard.updated');
-    socket.off('user.notification.sound');
+    if (realtimeTimerRef.current !== null) {
+      window.clearTimeout(realtimeTimerRef.current);
+    }
+
+    socket.off('connect', registerCurrentUser);
+    socket.off('notifications.updated', scheduleRealtimeRefresh);
+    socket.off('dashboard.updated', scheduleRealtimeRefresh);
+    socket.off('loan-requests.updated', scheduleRealtimeRefresh);
+    socket.off('loan-renewals.updated', scheduleRealtimeRefresh);
+    socket.off('user.notification.sound', handleUserSound);
   };
 }, [user]);
 
@@ -919,7 +1032,7 @@ useEffect(() => {
 
             <div className="flex gap-2">
               <button
-                onClick={loadData}
+                onClick={() => loadData(false)}
                 className="flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-blue-700"
               >
                 <RefreshCw size={17} />
@@ -992,6 +1105,7 @@ useEffect(() => {
                     loans={loans}
                     operatingHours={operatingHours}
                     onOpenSignTerm={openSignTermModal}
+                    onOpenSignedTerm={openSignedTermModal}
                     onOpenRenewal={openRenewalModal}
                   />
                 )}
@@ -1195,6 +1309,90 @@ useEffect(() => {
         </div>
       )}
 
+      {selectedBikeToRequest && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+          <div className="w-full max-w-xl rounded-3xl bg-white p-6 shadow-2xl">
+            <div className="mb-5 flex items-start justify-between">
+              <div>
+                <h2 className="text-2xl font-black text-slate-900">
+                  Solicitar bicicleta
+                </h2>
+
+                <p className="mt-1 text-sm text-slate-500">
+                  Informe obrigatoriamente por que você precisa da bicicleta para análise da equipe.
+                </p>
+              </div>
+
+              <button
+                onClick={closeRequestBikeModal}
+                disabled={submittingBikeRequest}
+                className="rounded-xl p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X size={22} />
+              </button>
+            </div>
+
+            <div className="mb-5 rounded-2xl bg-slate-50 p-4">
+              <p className="text-xs font-bold uppercase text-slate-400">
+                Bicicleta selecionada
+              </p>
+              <p className="mt-1 font-bold text-slate-900">
+                {selectedBikeToRequest.code} — {selectedBikeToRequest.name}
+              </p>
+            </div>
+
+            <label className="flex flex-col gap-2">
+              <span className="text-sm font-bold text-slate-700">
+                Finalidade do empréstimo (obrigatório) *
+              </span>
+
+              <textarea
+                value={requestPurpose}
+                onChange={(event) => setRequestPurpose(event.target.value)}
+                placeholder="Explique por que você precisa da bicicleta (ex: deslocamento entre departamentos para aulas e laboratório)..."
+                required
+                className="min-h-28 rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none transition focus:border-green-500 focus:ring-4 focus:ring-green-100"
+              />
+            </label>
+
+            <label className="mt-4 flex flex-col gap-2">
+              <span className="text-sm font-bold text-slate-700">
+                Observações adicionais (opcional)
+              </span>
+
+              <input
+                value={requestNotes}
+                onChange={(event) => setRequestNotes(event.target.value)}
+                placeholder="Observações opcionais sobre o pedido"
+                className="h-12 rounded-xl border border-slate-200 px-4 text-sm outline-none transition focus:border-green-500 focus:ring-4 focus:ring-green-100"
+              />
+            </label>
+
+            <div className="mt-6 flex justify-end gap-3">
+              <button
+                type="button"
+                onClick={closeRequestBikeModal}
+                disabled={submittingBikeRequest}
+                className="rounded-xl bg-slate-100 px-5 py-3 font-bold text-slate-700 transition hover:bg-slate-200"
+              >
+                Cancelar
+              </button>
+
+              <button
+                type="button"
+                onClick={submitBikeRequest}
+                disabled={submittingBikeRequest}
+                className="rounded-xl bg-green-600 px-5 py-3 font-black text-white shadow-lg shadow-green-950/20 transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {submittingBikeRequest
+                  ? 'Enviando...'
+                  : 'Confirmar solicitação'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {selectedProfilePhoto && (
         <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/80 p-4">
           <div className="relative max-h-[90vh] max-w-4xl">
@@ -1210,6 +1408,78 @@ useEffect(() => {
               alt="Foto de perfil ampliada"
               className="max-h-[90vh] max-w-full rounded-3xl object-contain shadow-2xl"
             />
+          </div>
+        </div>
+      )}
+
+      {selectedSignedTermLoan && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl">
+            <div className="mb-5 flex items-start justify-between">
+              <div>
+                <h2 className="text-2xl font-black text-slate-900">
+                  Termo de responsabilidade assinado
+                </h2>
+                <p className="mt-1 text-sm text-slate-500">
+                  {selectedSignedTermLoan.equipment?.code} —{' '}
+                  {selectedSignedTermLoan.equipment?.name}
+                </p>
+              </div>
+
+              <button
+                onClick={() => setSelectedSignedTermLoan(null)}
+                className="rounded-xl p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X size={22} />
+              </button>
+            </div>
+
+            {loadingSignedTerm ? (
+              <div className="rounded-2xl bg-slate-50 p-8 text-center font-semibold text-slate-500">
+                Carregando termo assinado...
+              </div>
+            ) : (
+              <>
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                  <p className="whitespace-pre-line text-sm leading-relaxed text-slate-700">
+                    {selectedSignedTermLoan.responsibilityTermText ||
+                      DEFAULT_TERM}
+                  </p>
+                </div>
+
+                {selectedSignedTermLoan.signatureImage && (
+                  <div className="mt-5">
+                    <p className="mb-2 text-xs font-bold uppercase text-slate-400">
+                      Assinatura digital registrada
+                    </p>
+                    <div className="rounded-2xl border border-slate-200 bg-white p-4">
+                      <img
+                        src={selectedSignedTermLoan.signatureImage}
+                        alt="Assinatura digital"
+                        className="mx-auto max-h-40 object-contain"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="mt-6 flex flex-wrap justify-end gap-3">
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="rounded-xl bg-indigo-600 px-5 py-3 text-sm font-black text-white transition hover:bg-indigo-700"
+                  >
+                    Imprimir termo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSignedTermLoan(null)}
+                    className="rounded-xl bg-slate-100 px-5 py-3 text-sm font-bold text-slate-700 transition hover:bg-slate-200"
+                  >
+                    Fechar
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}
@@ -1249,8 +1519,10 @@ function UserSidebar({
             {user?.photoUrl ? (
               <button onClick={onPhotoClick}>
                 <img
-                  src={user.photoUrl}
+                  src={getThumbnailUrl(user.photoUrl, 160, 160)}
                   alt={user.fullName}
+                  loading="lazy"
+                  decoding="async"
                   className="h-20 w-20 rounded-3xl object-cover ring-4 ring-white/10"
                 />
               </button>
@@ -1337,6 +1609,7 @@ function DashboardContent({
   availableBikes,
   activeRequests,
   activeLoans,
+  latestNotifications,
   onChangeTab,
 }: {
   unreadNotifications: number;
@@ -1387,7 +1660,64 @@ function DashboardContent({
           onClick={() => onChangeTab('loans')}
         />
       </div>
-      
+
+      {latestNotifications.length > 0 && (
+        <section className="rounded-3xl bg-white p-5 shadow-lg shadow-slate-200/60">
+          <div className="mb-4 flex items-center justify-between">
+            <h3 className="text-lg font-black text-slate-900">
+              Avisos e notificações recentes
+            </h3>
+            <button
+              type="button"
+              onClick={() => onChangeTab('notifications')}
+              className="text-xs font-bold text-blue-600 hover:underline"
+            >
+              Ver todas
+            </button>
+          </div>
+
+          <div className="grid gap-3">
+            {latestNotifications.map((notification) => {
+              const isRejection =
+                notification.type?.includes('rejected') ||
+                notification.type?.includes('expired') ||
+                notification.type?.includes('late') ||
+                notification.type?.includes('suspended');
+
+              return (
+                <div
+                  key={notification.id}
+                  className={`rounded-2xl border p-4 ${
+                    isRejection
+                      ? 'border-red-200 bg-red-50'
+                      : notification.isRead
+                        ? 'border-slate-200 bg-white'
+                        : 'border-blue-200 bg-blue-50'
+                  }`}
+                >
+                  <p
+                    className={`font-black ${
+                      isRejection ? 'text-red-900' : 'text-slate-900'
+                    }`}
+                  >
+                    {notification.title}
+                  </p>
+                  <p
+                    className={`mt-1 text-sm leading-relaxed ${
+                      isRejection ? 'text-red-800' : 'text-slate-600'
+                    }`}
+                  >
+                    {notification.message}
+                  </p>
+                  <p className="mt-2 text-xs font-semibold text-slate-400">
+                    {formatDate(notification.createdAt)}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
     </>
   );
 }
@@ -1428,41 +1758,61 @@ function NotificationsContent({
         <EmptyMessage message="Você ainda não possui notificações." />
       ) : (
         <div className="grid gap-3">
-          {notifications.map((notification) => (
-            <div
-              key={notification.id}
-              className={`rounded-2xl border p-4 ${
-                notification.isRead
-                  ? 'border-slate-200 bg-white'
-                  : 'border-blue-200 bg-blue-50'
-              }`}
-            >
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                <div>
-                  <p className="font-black text-slate-900">
-                    {notification.title}
-                  </p>
+          {notifications.map((notification) => {
+            const isRejection =
+              notification.type?.includes('rejected') ||
+              notification.type?.includes('expired') ||
+              notification.type?.includes('late') ||
+              notification.type?.includes('suspended');
 
-                  <p className="mt-1 text-sm leading-relaxed text-slate-600">
-                    {notification.message}
-                  </p>
+            return (
+              <div
+                key={notification.id}
+                className={`rounded-2xl border p-4 ${
+                  notification.isRead
+                    ? isRejection
+                      ? 'border-red-200 bg-red-50/40'
+                      : 'border-slate-200 bg-white'
+                    : isRejection
+                      ? 'border-red-300 bg-red-50'
+                      : 'border-blue-200 bg-blue-50'
+                }`}
+              >
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                  <div>
+                    <p
+                      className={`font-black ${
+                        isRejection ? 'text-red-900' : 'text-slate-900'
+                      }`}
+                    >
+                      {notification.title}
+                    </p>
 
-                  <p className="mt-2 text-xs font-semibold text-slate-400">
-                    {formatDate(notification.createdAt)}
-                  </p>
+                    <p
+                      className={`mt-1 text-sm leading-relaxed ${
+                        isRejection ? 'text-red-800' : 'text-slate-600'
+                      }`}
+                    >
+                      {notification.message}
+                    </p>
+
+                    <p className="mt-2 text-xs font-semibold text-slate-400">
+                      {formatDate(notification.createdAt)}
+                    </p>
+                  </div>
+
+                  {!notification.isRead && (
+                    <button
+                      onClick={() => onMarkAsRead(notification.id)}
+                      className="rounded-xl bg-blue-600 px-3 py-2 text-xs font-bold text-white"
+                    >
+                      Marcar lida
+                    </button>
+                  )}
                 </div>
-
-                {!notification.isRead && (
-                  <button
-                    onClick={() => onMarkAsRead(notification.id)}
-                    className="rounded-xl bg-blue-600 px-3 py-2 text-xs font-bold text-white"
-                  >
-                    Marcar lida
-                  </button>
-                )}
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </section>
@@ -1496,8 +1846,10 @@ function BikesContent({
             >
               {bike.photoUrl ? (
                 <img
-                  src={bike.photoUrl}
+                  src={getThumbnailUrl(bike.photoUrl, 480, 320)}
                   alt={bike.name}
+                  loading="lazy"
+                  decoding="async"
                   className="h-44 w-full object-cover"
                 />
               ) : (
@@ -1559,8 +1911,8 @@ function RequestsContent({
               key={request.id}
               className="rounded-2xl border border-slate-200 p-4"
             >
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                <div>
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div className="flex-1">
                   <p className="font-bold text-slate-900">
                     {request.equipment?.code} — {request.equipment?.name}
                   </p>
@@ -1568,34 +1920,59 @@ function RequestsContent({
                   <p className="text-sm text-slate-500">
                     Solicitado em {formatDateLocal(request.createdAt)}
                   </p>
+
+                  {request.purpose && (
+                    <p className="mt-1 text-sm text-slate-600">
+                      <span className="font-semibold text-slate-700">
+                        Finalidade:
+                      </span>{' '}
+                      {request.purpose}
+                    </p>
+                  )}
+
+                  {request.status === 'approved' && (
+                    <div className="mt-3 rounded-2xl border border-green-200 bg-green-50 p-4">
+                      <p className="text-sm font-black text-green-800">
+                        Retirada autorizada
+                      </p>
+
+                      <p className="mt-1 text-sm text-green-700">
+                        {formatPickupWindow(request)}
+                      </p>
+
+                      <p className="mt-2 text-xs font-bold text-green-700">
+                        Compareça dentro deste horário para assinar o termo e retirar a bicicleta.
+                      </p>
+                    </div>
+                  )}
+
+                  {request.status === 'rejected' && (
+                    <div className="mt-3 rounded-2xl border border-red-200 bg-red-50 p-4">
+                      <p className="text-sm font-black text-red-900">
+                        Solicitação rejeitada — Bicicleta{' '}
+                        {request.equipment?.code} ({request.equipment?.name})
+                      </p>
+
+                      <p className="mt-1 text-sm font-semibold text-red-800">
+                        Justificativa:{' '}
+                        {request.adminNotes ||
+                          'Não informada pela administração.'}
+                      </p>
+                    </div>
+                  )}
+
+                  {request.status === 'expired' && (
+                    <div className="mt-3 rounded-2xl border border-red-200 bg-red-50 p-4">
+                      <p className="text-sm font-black text-red-800">
+                        Solicitação expirada
+                      </p>
+
+                      <p className="mt-1 text-sm text-red-700">
+                        Você não compareceu dentro do horário de retirada informado.
+                      </p>
+                    </div>
+                  )}
                 </div>
-                {request.status === 'approved' && (
-                  <div className="mt-3 rounded-2xl border border-green-200 bg-green-50 p-4">
-                    <p className="text-sm font-black text-green-800">
-                      Retirada autorizada
-                    </p>
-
-                    <p className="mt-1 text-sm text-green-700">
-                      {formatPickupWindow(request)}
-                    </p>
-
-                    <p className="mt-2 text-xs font-bold text-green-700">
-                      Compareça dentro deste horário para assinar o termo e retirar a bicicleta.
-                    </p>
-                  </div>
-                )}
-
-                {request.status === 'expired' && (
-                  <div className="mt-3 rounded-2xl border border-red-200 bg-red-50 p-4">
-                    <p className="text-sm font-black text-red-800">
-                      Solicitação expirada
-                    </p>
-
-                    <p className="mt-1 text-sm text-red-700">
-                      Você não compareceu dentro do horário de retirada informado.
-                    </p>
-                  </div>
-                )}
 
                 <div className="flex flex-col items-start gap-2 sm:items-end">
                   <StatusBadge status={request.status} />
@@ -1624,11 +2001,13 @@ function LoansContent({
   loans,
   operatingHours,
   onOpenSignTerm,
+  onOpenSignedTerm,
   onOpenRenewal,
 }: {
   loans: Loan[];
   operatingHours: OperatingHour[];
   onOpenSignTerm: (loan: Loan) => void;
+  onOpenSignedTerm: (loan: Loan) => void;
   onOpenRenewal: (loan: Loan) => void;
 }) {  
 
@@ -1708,6 +2087,16 @@ function LoansContent({
                         Assinar Termo
                       </button>
                     )}
+
+                  {loan.responsibilityTermAccepted && (
+                    <button
+                      onClick={() => onOpenSignedTerm(loan)}
+                      className="flex items-center gap-2 rounded-xl bg-slate-100 px-4 py-2 text-sm font-bold text-slate-700 transition hover:bg-slate-200"
+                    >
+                      <FileText size={16} />
+                      Ver termo assinado
+                    </button>
+                  )}
                 </div>
               </div>
             </div>

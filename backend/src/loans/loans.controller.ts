@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   Get,
   Param,
   Patch,
@@ -19,7 +20,7 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { RolesGuard } from '../common/guards/roles.guard';
 
-import { UserType } from '../users/entities/user.entity';
+import { User, UserType } from '../users/entities/user.entity';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('loans')
@@ -37,13 +38,21 @@ export class LoansController {
     );
   }
 
+  private isStaff(user?: User): boolean {
+    return (
+      user?.userType === UserType.ADMIN ||
+      user?.userType === UserType.OPERATOR
+    );
+  }
+
   @Roles(UserType.ADMIN, UserType.OPERATOR)
   @Post()
   create(
     @Body()
     createLoanDto: CreateLoanDto,
+    @Req() req: any,
   ) {
-    return this.loansService.create(createLoanDto);
+    return this.loansService.create(createLoanDto, req.user);
   }
 
   @Roles(
@@ -58,8 +67,9 @@ export class LoansController {
   signTerm(
     @Param('id') id: string,
     @Body() dto: SignLoanTermDto,
+    @Req() req: any,
   ) {
-    return this.loansService.signTerm(id, dto);
+    return this.loansService.signTerm(id, dto, req.user);
   }
 
   @Roles(
@@ -71,8 +81,20 @@ export class LoansController {
     UserType.OUTSOURCED_WORKER,
   )
   @Get()
-  findAll() {
-    return this.loansService.findAll();
+  findAll(@Req() req: any) {
+    const currentUser = req.user as User | undefined;
+
+    if (this.isStaff(currentUser)) {
+      return this.loansService.findAll();
+    }
+
+    const userId = this.getRequestUserId(req);
+
+    if (!userId) {
+      throw new ForbiddenException('Usuário não autenticado.');
+    }
+
+    return this.loansService.findByUser(userId);
   }
 
   @Roles(UserType.ADMIN, UserType.OPERATOR)
@@ -106,11 +128,10 @@ export class LoansController {
 
     @Body()
     body: {
-      requestedReturnDate: string;
+      requestedReturnDate?: string;
       requestReason?: string;
     },
   ) {
-
     return this.loansService.requestRenewal(
       loanId,
       this.getRequestUserId(req),
@@ -130,14 +151,39 @@ export class LoansController {
     return this.loansService.findPendingRenewalRequests();
   }
 
-  @Roles(UserType.ADMIN, UserType.OPERATOR)
+  @Roles(
+    UserType.ADMIN,
+    UserType.OPERATOR,
+    UserType.STUDENT,
+    UserType.TEACHER,
+    UserType.STAFF,
+    UserType.OUTSOURCED_WORKER,
+  )
   @Get(':id/renewals')
   findRenewalsByLoan(
     @Param('id') loanId: string,
+    @Req() req: any,
   ) {
     return this.loansService.findRenewalsByLoan(
       loanId,
+      req.user,
     );
+  }
+
+  @Roles(
+    UserType.ADMIN,
+    UserType.OPERATOR,
+    UserType.STUDENT,
+    UserType.TEACHER,
+    UserType.STAFF,
+    UserType.OUTSOURCED_WORKER,
+  )
+  @Get(':id')
+  findOne(
+    @Param('id') id: string,
+    @Req() req: any,
+  ) {
+    return this.loansService.findOne(id, req.user);
   }
 
   @Roles(UserType.ADMIN, UserType.OPERATOR)
@@ -191,10 +237,12 @@ export class LoansController {
   returnLoan(
     @Param('id') id: string,
     @Body() returnLoanDto: ReturnLoanDto,
+    @Req() req: any,
   ) {
     return this.loansService.returnLoan(
       id,
       returnLoanDto,
+      req.user,
     );
   }
 
@@ -203,10 +251,12 @@ export class LoansController {
   markAsLost(
     @Param('id') id: string,
     @Body() returnLoanDto: ReturnLoanDto,
+    @Req() req: any,
   ) {
     return this.loansService.markAsLost(
       id,
       returnLoanDto,
+      req.user,
     );
   }
 
@@ -215,10 +265,12 @@ export class LoansController {
   markAsDamaged(
     @Param('id') id: string,
     @Body() returnLoanDto: ReturnLoanDto,
+    @Req() req: any,
   ) {
     return this.loansService.markAsDamaged(
       id,
       returnLoanDto,
+      req.user,
     );
   }
 }

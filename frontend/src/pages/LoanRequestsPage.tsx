@@ -4,12 +4,13 @@ import SignatureCanvas from 'react-signature-canvas';
 import { toast } from 'sonner';
 
 import {
+  AlertTriangle,
   CheckCircle2,
   Bike,
   Clock3,
   FileSignature,
   User as UserIcon,
-
+  ZoomIn,
   RefreshCw,
   Search,
   Trash2,
@@ -19,12 +20,20 @@ import {
 
 import { api } from '../api/api';
 import { DashboardLayout } from '../layouts/DashboardLayout';
+import { socket } from '../realtime/socket';
+import { getThumbnailUrl } from '../utils/cloudinaryImage';
 
 interface User {
   id: string;
   fullName: string;
   email: string;
   photoUrl: string | null;
+  ufscarNumber?: string | null;
+  userType?: string | null;
+  courseOrDepartment?: string | null;
+  cpf?: string | null;
+  rg?: string | null;
+  phone?: string | null;
 }
 
 interface Equipment {
@@ -76,6 +85,13 @@ export default function LoanRequestsPage() {
   const [equipments, setEquipments] = useState<Equipment[]>([]);
   const [helmetId, setHelmetId] = useState('');
   const [lockId, setLockId] = useState('');
+
+  const [rejectingRequest, setRejectingRequest] =
+    useState<LoanRequest | null>(null);
+  const [rejectionReason, setRejectionReason] = useState('');
+  const [submittingRejection, setSubmittingRejection] = useState(false);
+  const [zoomPhotoUrl, setZoomPhotoUrl] = useState<string | null>(null);
+  const realtimeTimerRef = useRef<number | null>(null);
 
   async function loadRequests() {
     try {
@@ -142,11 +158,14 @@ export default function LoanRequestsPage() {
     request: LoanRequest,
     status: 'approved' | 'rejected',
   ) {
+    if (status === 'rejected') {
+      setRejectingRequest(request);
+      setRejectionReason('');
+      return;
+    }
+
     const adminNotes =
-      status === 'approved'
-        ? 'Solicitação aprovada. Aguardando retirada dentro do horário de funcionamento.'
-        : prompt('Motivo da rejeição:', 'Solicitação rejeitada.') ||
-          'Solicitação rejeitada.';
+      'Solicitação aprovada. Aguardando retirada dentro do horário de funcionamento.';
 
     try {
       await api.patch(`/loan-requests/${request.id}/review`, {
@@ -157,15 +176,50 @@ export default function LoanRequestsPage() {
       await loadRequests();
 
       toast.success(
-        status === 'approved'
-          ? 'Solicitação aprovada! O horário de retirada foi definido automaticamente.'
-          : 'Solicitação rejeitada com sucesso!',
+        'Solicitação aprovada! O horário de retirada foi definido automaticamente.',
       );
     } catch (error: any) {
       toast.error(
         error?.response?.data?.message ||
           'Erro ao analisar solicitação.',
       );
+    }
+  }
+
+  function closeRejectModal() {
+    setRejectingRequest(null);
+    setRejectionReason('');
+  }
+
+  async function confirmRejectRequest() {
+    if (!rejectingRequest) return;
+
+    const trimmedReason = rejectionReason.trim();
+
+    if (!trimmedReason) {
+      toast.warning('Informe a justificativa da rejeição.');
+      return;
+    }
+
+    try {
+      setSubmittingRejection(true);
+
+      await api.patch(`/loan-requests/${rejectingRequest.id}/review`, {
+        status: 'rejected',
+        adminNotes: trimmedReason,
+      });
+
+      await loadRequests();
+      closeRejectModal();
+
+      toast.success('Solicitação rejeitada com sucesso!');
+    } catch (error: any) {
+      toast.error(
+        error?.response?.data?.message ||
+          'Erro ao rejeitar solicitação.',
+      );
+    } finally {
+      setSubmittingRejection(false);
     }
   }
 
@@ -194,6 +248,20 @@ export default function LoanRequestsPage() {
   async function confirmWithdraw() {
     if (!selectedRequest) return;
 
+    if (!helmetId) {
+      toast.warning(
+        'É obrigatório selecionar um capacete disponível para a retirada.',
+      );
+      return;
+    }
+
+    if (!lockId) {
+      toast.warning(
+        'É obrigatório selecionar uma trava disponível para a retirada.',
+      );
+      return;
+    }
+
     if (!acceptedTerm) {
       toast.warning('É necessário aceitar o termo de responsabilidade.');
       return;
@@ -217,9 +285,9 @@ export default function LoanRequestsPage() {
           responsibilityTermAccepted: true,
           responsibilityTermText: DEFAULT_TERM,
           signatureImage,
-          helmetId: helmetId || undefined,
-          lockId: lockId || undefined,
-        }
+          helmetId,
+          lockId,
+        },
       );
 
       await loadRequests();
@@ -239,6 +307,27 @@ export default function LoanRequestsPage() {
 
   useEffect(() => {
     loadRequests();
+
+    function handleRealtimeUpdate() {
+      if (realtimeTimerRef.current !== null) {
+        window.clearTimeout(realtimeTimerRef.current);
+      }
+      realtimeTimerRef.current = window.setTimeout(() => {
+        realtimeTimerRef.current = null;
+        loadRequests();
+      }, 200);
+    }
+
+    socket.on('loan-requests.updated', handleRealtimeUpdate);
+    socket.on('dashboard.updated', handleRealtimeUpdate);
+
+    return () => {
+      if (realtimeTimerRef.current !== null) {
+        window.clearTimeout(realtimeTimerRef.current);
+      }
+      socket.off('loan-requests.updated', handleRealtimeUpdate);
+      socket.off('dashboard.updated', handleRealtimeUpdate);
+    };
   }, []);
 
   return (
@@ -348,8 +437,14 @@ export default function LoanRequestsPage() {
                         <div className="flex items-center gap-3">
                           {request.user?.photoUrl ? (
                             <img
-                              src={request.user.photoUrl}
+                              src={getThumbnailUrl(
+                                request.user.photoUrl,
+                                96,
+                                96,
+                              )}
                               alt={request.user.fullName}
+                              loading="lazy"
+                              decoding="async"
                               className="h-12 w-12 rounded-2xl object-cover ring-2 ring-slate-100"
                             />
                           ) : (
@@ -374,8 +469,14 @@ export default function LoanRequestsPage() {
                         <div className="flex items-center gap-3">
                           {request.equipment?.photoUrl ? (
                             <img
-                              src={request.equipment.photoUrl}
+                              src={getThumbnailUrl(
+                                request.equipment.photoUrl,
+                                128,
+                                96,
+                              )}
                               alt={request.equipment.name}
+                              loading="lazy"
+                              decoding="async"
                               className="h-12 w-16 rounded-2xl object-cover ring-2 ring-slate-100"
                             />
                           ) : (
@@ -464,7 +565,7 @@ export default function LoanRequestsPage() {
 
         {selectedRequest && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
-            <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl">
+            <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl">
               <div className="mb-5 flex items-start justify-between">
                 <div>
                   <h2 className="text-2xl font-black text-slate-900">
@@ -472,7 +573,7 @@ export default function LoanRequestsPage() {
                   </h2>
 
                   <p className="mt-1 text-sm text-slate-500">
-                    A bicicleta só será marcada como emprestada após o usuário assinar o termo.
+                    Confira os dados de identificação do usuário, selecione o capacete e a trava obrigatórios e colete a assinatura do termo.
                   </p>
                 </div>
 
@@ -484,43 +585,138 @@ export default function LoanRequestsPage() {
                 </button>
               </div>
 
-              <div className="mb-5 grid gap-4 rounded-2xl bg-slate-50 p-4 sm:grid-cols-2">
-                <div className="flex items-center gap-3">
-                  {selectedRequest.user?.photoUrl ? (
-                    <img
-                      src={selectedRequest.user.photoUrl}
-                      alt={selectedRequest.user.fullName}
-                      className="h-14 w-14 rounded-2xl object-cover"
-                    />
-                  ) : (
-                    <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-200 text-slate-500">
-                      <UserIcon size={24} />
-                    </div>
-                  )}
+              <div className="mb-5 rounded-2xl border border-slate-200 bg-slate-50 p-5">
+                <h3 className="mb-4 text-sm font-black uppercase tracking-wide text-slate-700">
+                  Identificação visual do usuário para conferência presencial
+                </h3>
 
-                  <div>
-                    <p className="text-sm text-slate-500">Usuário</p>
-                    <p className="font-bold text-slate-900">
-                      {selectedRequest.user?.fullName}
-                    </p>
+                {!selectedRequest.user?.photoUrl && (
+                  <div className="mb-4 flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-900">
+                    <AlertTriangle size={22} className="mt-0.5 shrink-0 text-amber-700" />
+                    <div>
+                      <p className="text-sm font-black">
+                        Atenção: Usuário sem fotografia de perfil cadastrada
+                      </p>
+                      <p className="mt-1 text-xs font-semibold leading-relaxed text-amber-800">
+                        Solicite e confira obrigatoriamente um documento oficial com foto (RG, CIN, CNH ou CRNM) antes de autorizar a retirada da bicicleta.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
+                  <div className="flex flex-col items-center gap-2 shrink-0">
+                    {selectedRequest.user?.photoUrl ? (
+                      <div className="relative group">
+                        <img
+                          src={selectedRequest.user.photoUrl}
+                          alt={selectedRequest.user.fullName}
+                          onClick={() =>
+                            setZoomPhotoUrl(selectedRequest.user.photoUrl)
+                          }
+                          className="h-28 w-28 cursor-pointer rounded-2xl object-cover ring-4 ring-white shadow-md transition hover:scale-105"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setZoomPhotoUrl(selectedRequest.user.photoUrl)
+                          }
+                          className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-slate-800"
+                        >
+                          <ZoomIn size={14} />
+                          Ampliar foto
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex h-28 w-28 flex-col items-center justify-center rounded-2xl border-2 border-dashed border-amber-300 bg-amber-100/60 text-amber-700">
+                        <UserIcon size={36} />
+                        <span className="mt-1 text-[11px] font-bold">
+                          Sem foto
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="grid flex-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <p className="text-xs font-bold uppercase text-slate-400">
+                        Nome completo
+                      </p>
+                      <p className="font-black text-slate-900">
+                        {selectedRequest.user?.fullName || 'Não informado'}
+                      </p>
+                    </div>
+
+                    <div>
+                      <p className="text-xs font-bold uppercase text-slate-400">
+                        RA / Matrícula
+                      </p>
+                      <p className="font-bold text-slate-900">
+                        {selectedRequest.user?.ufscarNumber || 'Não aplicável / Não informado'}
+                      </p>
+                    </div>
+
+                    <div>
+                      <p className="text-xs font-bold uppercase text-slate-400">
+                        Tipo de vínculo com a UFSCar
+                      </p>
+                      <p className="font-bold text-slate-900">
+                        {translateUserType(selectedRequest.user?.userType)}
+                      </p>
+                    </div>
+
+                    <div>
+                      <p className="text-xs font-bold uppercase text-slate-400">
+                        Curso ou Departamento
+                      </p>
+                      <p className="font-bold text-slate-900">
+                        {selectedRequest.user?.courseOrDepartment || 'Não informado'}
+                      </p>
+                    </div>
+
+                    <div>
+                      <p className="text-xs font-bold uppercase text-slate-400">
+                        CPF / RG
+                      </p>
+                      <p className="text-sm font-semibold text-slate-700">
+                        CPF: {selectedRequest.user?.cpf || '—'} · RG:{' '}
+                        {selectedRequest.user?.rg || '—'}
+                      </p>
+                    </div>
+
+                    <div>
+                      <p className="text-xs font-bold uppercase text-slate-400">
+                        Contato
+                      </p>
+                      <p className="text-sm font-semibold text-slate-700">
+                        {selectedRequest.user?.phone || selectedRequest.user?.email}
+                      </p>
+                    </div>
                   </div>
                 </div>
+              </div>
 
+              <div className="mb-5 grid gap-4 rounded-2xl bg-slate-50 p-4 sm:grid-cols-2">
                 <div className="flex items-center gap-3">
                   {selectedRequest.equipment?.photoUrl ? (
                     <img
                       src={selectedRequest.equipment.photoUrl}
                       alt={selectedRequest.equipment.name}
-                      className="h-14 w-20 rounded-2xl object-cover"
+                      onClick={() =>
+                        setZoomPhotoUrl(selectedRequest.equipment.photoUrl)
+                      }
+                      className="h-16 w-24 cursor-pointer rounded-2xl object-cover"
                     />
                   ) : (
-                    <div className="flex h-14 w-20 items-center justify-center rounded-2xl bg-slate-200 text-slate-500">
+                    <div className="flex h-16 w-24 items-center justify-center rounded-2xl bg-slate-200 text-slate-500">
                       <Bike size={24} />
                     </div>
                   )}
 
                   <div>
-                    <p className="text-sm text-slate-500">Bicicleta</p>
+                    <p className="text-xs font-bold uppercase text-slate-400">
+                      Bicicleta solicitada
+                    </p>
                     <p className="font-bold text-slate-900">
                       {selectedRequest.equipment?.code} —{' '}
                       {selectedRequest.equipment?.name}
@@ -528,26 +724,38 @@ export default function LoanRequestsPage() {
                   </div>
                 </div>
 
-                <div className="sm:col-span-2">
-                  <p className="text-sm text-slate-500">Janela de retirada</p>
+                <div>
+                  <p className="text-xs font-bold uppercase text-slate-400">
+                    Janela de retirada
+                  </p>
                   <p className="font-bold text-slate-900">
                     {formatPickupWindow(selectedRequest)}
                   </p>
                 </div>
+
+                <div className="sm:col-span-2">
+                  <p className="text-xs font-bold uppercase text-slate-400">
+                    Finalidade do empréstimo informada pelo solicitante
+                  </p>
+                  <p className="mt-1 font-semibold text-slate-800">
+                    {selectedRequest.purpose || 'Não informada'}
+                  </p>
+                </div>
               </div>
 
-              <div className="sm:col-span-2 grid gap-4 sm:grid-cols-2">
+              <div className="mb-5 grid gap-4 sm:grid-cols-2">
                 <label className="flex flex-col gap-2">
                   <span className="text-sm font-bold text-slate-700">
-                    Capacete entregue
+                    Capacete entregue (obrigatório) *
                   </span>
 
                   <select
                     value={helmetId}
                     onChange={(event) => setHelmetId(event.target.value)}
+                    required
                     className="h-12 rounded-xl border border-slate-200 bg-white px-4 text-sm outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
                   >
-                    <option value="">Nenhum capacete</option>
+                    <option value="">Selecione um capacete disponível *</option>
 
                     {availableHelmets.map((helmet) => (
                       <option key={helmet.id} value={helmet.id}>
@@ -559,15 +767,16 @@ export default function LoanRequestsPage() {
 
                 <label className="flex flex-col gap-2">
                   <span className="text-sm font-bold text-slate-700">
-                    Trava entregue
+                    Trava entregue (obrigatória) *
                   </span>
 
                   <select
                     value={lockId}
                     onChange={(event) => setLockId(event.target.value)}
+                    required
                     className="h-12 rounded-xl border border-slate-200 bg-white px-4 text-sm outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
                   >
-                    <option value="">Nenhuma trava</option>
+                    <option value="">Selecione uma trava disponível *</option>
 
                     {availableLocks.map((lock) => (
                       <option key={lock.id} value={lock.id}>
@@ -647,9 +856,117 @@ export default function LoanRequestsPage() {
             </div>
           </div>
         )}
+
+        {rejectingRequest && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+            <div className="w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl">
+              <div className="mb-5 flex items-start justify-between">
+                <div>
+                  <h2 className="text-2xl font-black text-slate-900">
+                    Rejeitar solicitação
+                  </h2>
+
+                  <p className="mt-1 text-sm text-slate-500">
+                    Informe a justificativa da rejeição. Ela será enviada e exibida ao usuário.
+                  </p>
+                </div>
+
+                <button
+                  onClick={closeRejectModal}
+                  disabled={submittingRejection}
+                  className="rounded-xl p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                >
+                  <X size={22} />
+                </button>
+              </div>
+
+              <div className="mb-4 rounded-2xl bg-slate-50 p-4">
+                <p className="text-xs font-bold uppercase text-slate-400">
+                  Solicitante / Bicicleta
+                </p>
+                <p className="mt-1 font-bold text-slate-900">
+                  {rejectingRequest.user?.fullName} —{' '}
+                  {rejectingRequest.equipment?.code} (
+                  {rejectingRequest.equipment?.name})
+                </p>
+              </div>
+
+              <label className="flex flex-col gap-2">
+                <span className="text-sm font-bold text-slate-700">
+                  Justificativa da rejeição *
+                </span>
+
+                <textarea
+                  value={rejectionReason}
+                  onChange={(event) => setRejectionReason(event.target.value)}
+                  placeholder="Descreva o motivo pelo qual a solicitação foi rejeitada..."
+                  required
+                  className="min-h-28 rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none transition focus:border-red-500 focus:ring-4 focus:ring-red-100"
+                />
+              </label>
+
+              <div className="mt-6 flex justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={closeRejectModal}
+                  disabled={submittingRejection}
+                  className="rounded-xl bg-slate-100 px-5 py-3 font-bold text-slate-700 transition hover:bg-slate-200"
+                >
+                  Cancelar
+                </button>
+
+                <button
+                  type="button"
+                  onClick={confirmRejectRequest}
+                  disabled={submittingRejection}
+                  className="flex items-center gap-2 rounded-xl bg-red-600 px-5 py-3 font-black text-white shadow-lg shadow-red-950/20 transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <XCircle size={18} />
+                  {submittingRejection ? 'Rejeitando...' : 'Confirmar rejeição'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {zoomPhotoUrl && (
+          <div
+            className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/85 p-4"
+            onClick={() => setZoomPhotoUrl(null)}
+          >
+            <div
+              className="relative max-h-[90vh] max-w-3xl"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <button
+                onClick={() => setZoomPhotoUrl(null)}
+                className="absolute -right-3 -top-3 rounded-full bg-white p-2 text-slate-800 shadow-lg transition hover:bg-slate-100"
+              >
+                <X size={22} />
+              </button>
+
+              <img
+                src={zoomPhotoUrl}
+                alt="Fotografia ampliada para conferência"
+                className="max-h-[85vh] max-w-full rounded-3xl object-contain shadow-2xl"
+              />
+            </div>
+          </div>
+        )}
       </div>
     </DashboardLayout>
   );
+}
+
+function translateUserType(userType?: string | null) {
+  const map: Record<string, string> = {
+    student: 'Estudante',
+    professor: 'Docente',
+    staff: 'Servidor Técnico-Administrativo (TA)',
+    external: 'Comunidade Externa / Visitante',
+  };
+
+  return (userType && map[userType]) || userType || 'Não informado';
 }
 
 function StatusBadge({ status }: { status: string }) {

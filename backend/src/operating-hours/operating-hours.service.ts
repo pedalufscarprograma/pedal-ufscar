@@ -1,10 +1,16 @@
 import {
   BadRequestException,
   Injectable,
+  OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+
+import { AuditLogsService } from '../audit-logs/audit-logs.service';
+import { AuditAction } from '../audit-logs/entities/audit-log.entity';
+import { User } from '../users/entities/user.entity';
 
 import {
   OperatingHour,
@@ -14,10 +20,15 @@ import {
 import { UpdateOperatingHoursDto } from './dto/update-operating-hours.dto';
 
 @Injectable()
-export class OperatingHoursService {
+export class OperatingHoursService implements OnModuleInit {
+  private defaultsInitialized = false;
+
   constructor(
     @InjectRepository(OperatingHour)
     private readonly operatingHoursRepository: Repository<OperatingHour>,
+
+    @Optional()
+    private readonly auditLogsService?: AuditLogsService,
   ) {}
 
   private getDefaultHours() {
@@ -67,18 +78,36 @@ export class OperatingHoursService {
     ];
   }
 
+  async onModuleInit() {
+    try {
+      await this.ensureDefaultHours();
+    } catch {
+      // Ignora erro de inicialização caso o banco ainda não esteja acessível no boot
+    }
+  }
+
   private async ensureDefaultHours() {
+    if (this.defaultsInitialized) {
+      return;
+    }
+
     const count = await this.operatingHoursRepository.count();
 
     if (count > 0) {
+      this.defaultsInitialized = true;
       return;
     }
 
     const defaultHours = this.getDefaultHours();
 
-    const records = this.operatingHoursRepository.create(defaultHours);
+    try {
+      const records = this.operatingHoursRepository.create(defaultHours);
+      await this.operatingHoursRepository.save(records);
+    } catch {
+      // Segurança idempotente para múltiplas instâncias concorrentes (unique day_of_week)
+    }
 
-    await this.operatingHoursRepository.save(records);
+    this.defaultsInitialized = true;
   }
 
   private buildLocalDateTime(
@@ -107,16 +136,26 @@ export class OperatingHoursService {
   }
 
   async findAll() {
-    await this.ensureDefaultHours();
-
-    return this.operatingHoursRepository.find({
+    let hours = await this.operatingHoursRepository.find({
       order: {
         dayOfWeek: 'ASC',
       },
     });
+
+    if (!hours || hours.length === 0) {
+      this.defaultsInitialized = false;
+      await this.ensureDefaultHours();
+      hours = await this.operatingHoursRepository.find({
+        order: {
+          dayOfWeek: 'ASC',
+        },
+      });
+    }
+
+    return hours;
   }
 
-  async updateAll(dto: UpdateOperatingHoursDto) {
+  async updateAll(dto: UpdateOperatingHoursDto, actor?: User) {
     if (!dto.hours || !Array.isArray(dto.hours)) {
       throw new BadRequestException(
         'Lista de horários inválida.',
@@ -170,12 +209,19 @@ export class OperatingHoursService {
       await this.operatingHoursRepository.save(operatingHour);
     }
 
+    await this.auditLogsService?.register({
+      userId: actor?.id ?? null,
+      userName: actor?.fullName ?? null,
+      action: AuditAction.UPDATE_OPERATING_HOURS,
+      entity: 'operating_hours',
+      entityId: null,
+      description: 'Horários de funcionamento do sistema atualizados.',
+    });
+
     return this.findAll();
   }
 
   async getNextAvailablePickupWindow(fromDate = new Date()) {
-    await this.ensureDefaultHours();
-
     const hours = await this.findAll();
 
     for (let offset = 0; offset < 30; offset++) {
@@ -243,13 +289,12 @@ export class OperatingHoursService {
     );
   }
 
-    async calculateValidReturnDate(
+  async calculateValidReturnDate(
     loanDate: Date,
     maxLoanHours: number,
+    existingHours?: OperatingHour[],
   ) {
-    await this.ensureDefaultHours();
-
-    const hours = await this.findAll();
+    const hours = existingHours ?? (await this.findAll());
 
     const calculatedDate = new Date(loanDate);
 

@@ -38,7 +38,39 @@ export class MaintenanceService {
     private readonly auditLogsService: AuditLogsService,
   ) {}
 
-  async create(dto: CreateMaintenanceDto) {
+  private sanitizeRecord(record: MaintenanceRecord): MaintenanceRecord {
+    if (!record) return record;
+    const clone = { ...(record as any) };
+    if (clone.reportedBy) {
+      clone.reportedBy = {
+        id: clone.reportedBy.id,
+        fullName: clone.reportedBy.fullName,
+        email: clone.reportedBy.email,
+        userType: clone.reportedBy.userType,
+      };
+    }
+    if (clone.mechanic) {
+      clone.mechanic = {
+        id: clone.mechanic.id,
+        fullName: clone.mechanic.fullName,
+        email: clone.mechanic.email,
+        userType: clone.mechanic.userType,
+      };
+    }
+    if (clone.equipment) {
+      clone.equipment = {
+        id: clone.equipment.id,
+        code: clone.equipment.code,
+        name: clone.equipment.name,
+        type: clone.equipment.type,
+        status: clone.equipment.status,
+        photoUrl: clone.equipment.photoUrl ?? null,
+      };
+    }
+    return clone as MaintenanceRecord;
+  }
+
+  async create(dto: CreateMaintenanceDto, actor?: User) {
     const equipment = await this.equipmentsRepository.findOne({
       where: { id: dto.equipmentId },
     });
@@ -53,9 +85,9 @@ export class MaintenanceService {
       );
     }
 
-    let reportedBy: User | null = null;
+    let reportedBy: User | null = actor || null;
 
-    if (dto.reportedById) {
+    if (!reportedBy && dto.reportedById) {
       reportedBy = await this.usersRepository.findOne({
         where: { id: dto.reportedById },
       });
@@ -76,25 +108,28 @@ export class MaintenanceService {
     const savedRecord = await this.maintenanceRepository.save(record);
 
     await this.auditLogsService.register({
+      userId: actor?.id ?? reportedBy?.id ?? null,
+      userName: actor?.fullName ?? reportedBy?.fullName ?? null,
       action: AuditAction.CREATE_MAINTENANCE,
       entity: 'maintenance',
       entityId: savedRecord.id,
       description: `Manutenção iniciada: ${equipment.code} — ${equipment.name}. Problema: ${dto.problemDescription}`,
     });
 
-    return savedRecord;
+    return this.sanitizeRecord(savedRecord);
   }
 
   async findAll() {
-    return this.maintenanceRepository.find({
+    const records = await this.maintenanceRepository.find({
       order: {
         createdAt: 'DESC',
       },
     });
+    return records.map((r) => this.sanitizeRecord(r));
   }
 
   async findActive() {
-    return this.maintenanceRepository.find({
+    const records = await this.maintenanceRepository.find({
       where: {
         status: MaintenanceStatus.IN_PROGRESS,
       },
@@ -102,9 +137,10 @@ export class MaintenanceService {
         createdAt: 'DESC',
       },
     });
+    return records.map((r) => this.sanitizeRecord(r));
   }
 
-  async finish(id: string, dto: FinishMaintenanceDto) {
+  async finish(id: string, dto: FinishMaintenanceDto, actor?: User) {
     const record = await this.maintenanceRepository.findOne({
       where: { id },
     });
@@ -117,9 +153,9 @@ export class MaintenanceService {
       throw new BadRequestException('Esta manutenção já foi finalizada.');
     }
 
-    let mechanic: User | null = null;
+    let mechanic: User | null = actor || null;
 
-    if (dto.mechanicId) {
+    if (!mechanic && dto.mechanicId) {
       mechanic = await this.usersRepository.findOne({
         where: { id: dto.mechanicId },
       });
@@ -137,6 +173,8 @@ export class MaintenanceService {
     const savedRecord = await this.maintenanceRepository.save(record);
 
     await this.auditLogsService.register({
+      userId: actor?.id ?? mechanic?.id ?? null,
+      userName: actor?.fullName ?? mechanic?.fullName ?? null,
       action: AuditAction.FINISH_MAINTENANCE,
       entity: 'maintenance',
       entityId: savedRecord.id,

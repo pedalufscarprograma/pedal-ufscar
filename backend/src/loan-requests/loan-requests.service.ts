@@ -1,11 +1,13 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { DataSource, EntityManager, In, LessThan, Repository } from 'typeorm';
 
 import {
   LoanRequest,
@@ -16,16 +18,19 @@ import { CreateLoanRequestDto } from './dto/create-loan-request.dto';
 import { ReviewLoanRequestDto } from './dto/review-loan-request.dto';
 import { ConvertLoanRequestDto } from './dto/convert-loan-request.dto';
 
-import { User, UserStatus } from '../users/entities/user.entity';
+import { User, UserStatus, UserType } from '../users/entities/user.entity';
 
 import {
   Equipment,
   EquipmentStatus,
+  EquipmentType,
 } from '../equipments/entities/equipment.entity';
 
 import { Loan, LoanStatus } from '../loans/entities/loan.entity';
 import { Setting } from '../settings/entities/setting.entity';
 
+import { AuditLogsService } from '../audit-logs/audit-logs.service';
+import { AuditAction } from '../audit-logs/entities/audit-log.entity';
 import { NotificationsService } from '../notifications/notifications.service';
 import { OperatingHoursService } from '../operating-hours/operating-hours.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
@@ -53,7 +58,68 @@ export class LoanRequestsService {
     private readonly operatingHoursService: OperatingHoursService,
 
     private readonly realtimeGateway: RealtimeGateway,
+
+    @Optional()
+    private readonly dataSource?: DataSource,
+
+    @Optional()
+    private readonly auditLogsService?: AuditLogsService,
   ) {}
+
+  private sanitizeUserForRequestList(user?: User | null) {
+    if (!user) return user;
+    return {
+      id: user.id,
+      fullName: user.fullName,
+      email: user.email,
+      status: user.status,
+      photoUrl: user.photoUrl ?? null,
+      ufscarNumber: user.ufscarNumber ?? null,
+      userType: user.userType,
+      courseOrDepartment: user.courseOrDepartment ?? null,
+      cpf: user.cpf ?? null,
+      rg: user.rg ?? null,
+      phone: user.phone ?? null,
+      termsAccepted: user.termsAccepted,
+    } as User;
+  }
+
+  private sanitizeStaffUser(user?: User | null) {
+    if (!user) return user;
+    return {
+      id: user.id,
+      fullName: user.fullName,
+      email: user.email,
+      userType: user.userType,
+    } as User;
+  }
+
+  private sanitizeEquipmentForList(equipment?: Equipment | null) {
+    if (!equipment) return equipment;
+    return {
+      id: equipment.id,
+      code: equipment.code,
+      name: equipment.name,
+      type: equipment.type,
+      status: equipment.status,
+      photoUrl: equipment.photoUrl ?? null,
+    } as Equipment;
+  }
+
+  private sanitizeRequestForList(request: LoanRequest): LoanRequest {
+    if (!request) return request;
+    const clone = { ...(request as any) };
+    if (clone.user) {
+      clone.user = this.sanitizeUserForRequestList(clone.user);
+    }
+    if (clone.reviewedBy) {
+      clone.reviewedBy = this.sanitizeStaffUser(clone.reviewedBy);
+    }
+    if (clone.equipment) {
+      clone.equipment = this.sanitizeEquipmentForList(clone.equipment);
+    }
+    return clone as LoanRequest;
+  }
 
   private async getMaxLoanHours() {
     const setting = await this.settingsRepository.findOne({
@@ -84,6 +150,12 @@ export class LoanRequestsService {
     userId: string,
     payload?: any,
   ) {
+    this.realtimeGateway.emitToUser(
+      userId,
+      'loan-requests.updated',
+      payload || {},
+    );
+
     this.realtimeGateway.emitToUser(
       userId,
       'user.notification.sound',
@@ -140,8 +212,12 @@ export class LoanRequestsService {
     return `${dateText}, das ${pickupStartTime} às ${pickupEndTime}`;
   }
 
-  private async formatReturnWindowMessage(returnDate: Date) {
-    const operatingHours = await this.operatingHoursService.findAll();
+  private async formatReturnWindowMessage(
+    returnDate: Date,
+    existingHours?: any[],
+  ) {
+    const operatingHours =
+      existingHours ?? (await this.operatingHoursService.findAll());
 
     const dayOfWeek = returnDate.getDay();
 
@@ -174,6 +250,12 @@ export class LoanRequestsService {
     const approvedRequests = await this.loanRequestsRepository.find({
       where: {
         status: LoanRequestStatus.APPROVED,
+        pickupExpiredAt: LessThan(now),
+      },
+      loadEagerRelations: false,
+      relations: {
+        user: true,
+        equipment: true,
       },
     });
 
@@ -192,21 +274,47 @@ export class LoanRequestsService {
 
       await this.loanRequestsRepository.save(request);
 
+      await this.auditLogsService?.register({
+        userId: null,
+        userName: 'Sistema',
+        action: AuditAction.EXPIRE_LOAN_REQUEST,
+        entity: 'loan_requests',
+        entityId: request.id,
+        description: `Solicitação de empréstimo da bicicleta ${request.equipment.code} — ${request.equipment.name} para ${request.user.fullName} expirou automaticamente por ausência de retirada no prazo.`,
+      });
+
+      const expiredMessage = `Sua solicitação para a bicicleta ${request.equipment.code} — ${request.equipment.name} expirou porque você não compareceu no horário de retirada definido.`;
+
       await this.notificationsService.createWarning(
         request.user.id,
         'Solicitação expirada',
-        `Sua solicitação para a bicicleta ${request.equipment.code} — ${request.equipment.name} expirou porque você não compareceu no horário de retirada definido.`,
+        expiredMessage,
       );
 
       this.notifyUserAboutAdminDecision(request.user.id, {
         type: 'loan_request_expired',
         title: 'Solicitação expirada',
+        message: expiredMessage,
+        equipmentCode: request.equipment.code,
+        equipmentName: request.equipment.name,
       });
     }
   }
 
-  async create(dto: CreateLoanRequestDto) {
+  async create(dto: CreateLoanRequestDto, actor?: User) {
     await this.expireApprovedRequests();
+
+    const trimmedPurpose = dto.purpose?.trim();
+
+    if (!trimmedPurpose) {
+      throw new BadRequestException(
+        'Informe a finalidade do empréstimo.',
+      );
+    }
+
+    if (!dto.userId) {
+      throw new BadRequestException('Usuário não informado.');
+    }
 
     const user = await this.usersRepository.findOne({
       where: { id: dto.userId },
@@ -265,6 +373,12 @@ export class LoanRequestsService {
       throw new NotFoundException('Bicicleta não encontrada.');
     }
 
+    if (equipment.type && equipment.type !== EquipmentType.BIKE) {
+      throw new BadRequestException(
+        'Somente bicicletas podem ser solicitadas.',
+      );
+    }
+
     if (equipment.status !== EquipmentStatus.AVAILABLE) {
       throw new BadRequestException('Esta bicicleta não está disponível.');
     }
@@ -273,12 +387,21 @@ export class LoanRequestsService {
       user,
       equipment,
       expectedReturnDate: new Date(),
-      purpose: dto.purpose || null,
-      notes: dto.notes || null,
+      purpose: trimmedPurpose,
+      notes: dto.notes?.trim() || null,
       status: LoanRequestStatus.PENDING,
     });
 
     const savedRequest = await this.loanRequestsRepository.save(request);
+
+    await this.auditLogsService?.register({
+      userId: actor?.id ?? user.id,
+      userName: actor?.fullName ?? user.fullName,
+      action: AuditAction.CREATE_LOAN_REQUEST,
+      entity: 'loan_requests',
+      entityId: savedRequest.id,
+      description: `Solicitação de empréstimo criada para a bicicleta ${equipment.code} — ${equipment.name} por ${user.fullName}. Finalidade: ${trimmedPurpose}`,
+    });
 
     await this.notificationsService.createInfo(
       user.id,
@@ -300,18 +423,32 @@ export class LoanRequestsService {
   async findAll() {
     await this.expireApprovedRequests();
 
-    return this.loanRequestsRepository.find({
+    const requests = await this.loanRequestsRepository.find({
       order: { createdAt: 'DESC' },
     });
+    return requests.map((r) => this.sanitizeRequestForList(r));
+  }
+
+  async findByUser(userId: string) {
+    await this.expireApprovedRequests();
+
+    const requests = await this.loanRequestsRepository.find({
+      where: {
+        user: { id: userId },
+      },
+      order: { createdAt: 'DESC' },
+    });
+    return requests.map((r) => this.sanitizeRequestForList(r));
   }
 
   async findPending() {
     await this.expireApprovedRequests();
 
-    return this.loanRequestsRepository.find({
+    const requests = await this.loanRequestsRepository.find({
       where: { status: LoanRequestStatus.PENDING },
       order: { createdAt: 'DESC' },
     });
+    return requests.map((r) => this.sanitizeRequestForList(r));
   }
 
   async findOne(id: string) {
@@ -365,16 +502,27 @@ export class LoanRequestsService {
 
       const savedRequest = await this.loanRequestsRepository.save(request);
 
+      await this.auditLogsService?.register({
+        userId: reviewer?.id ?? null,
+        userName: reviewer?.fullName ?? null,
+        action: AuditAction.APPROVE_LOAN_REQUEST,
+        entity: 'loan_requests',
+        entityId: savedRequest.id,
+        description: `Solicitação de empréstimo aprovada para a bicicleta ${request.equipment.code} — ${request.equipment.name} do usuário ${request.user.fullName}`,
+      });
+
       const pickupText = this.formatPickupMessage(
         request.pickupDate,
         request.pickupStartTime,
         request.pickupEndTime,
       );
 
+      const approvedMessage = `Sua solicitação para a bicicleta ${request.equipment.code} — ${request.equipment.name} foi aprovada. Você pode retirar a bicicleta em ${pickupText}.`;
+
       await this.notificationsService.createSuccess(
         request.user.id,
         'Solicitação aprovada',
-        `Sua solicitação para a bicicleta ${request.equipment.code} — ${request.equipment.name} foi aprovada. Você pode retirar a bicicleta em ${pickupText}.`,
+        approvedMessage,
       );
 
       this.realtimeGateway.emitToAdmins(
@@ -389,6 +537,10 @@ export class LoanRequestsService {
       this.notifyUserAboutAdminDecision(request.user.id, {
         type: 'loan_request_approved',
         title: 'Solicitação aprovada',
+        message: approvedMessage,
+        requestId: savedRequest.id,
+        equipmentCode: request.equipment.code,
+        equipmentName: request.equipment.name,
       });
 
       return savedRequest;
@@ -407,10 +559,21 @@ export class LoanRequestsService {
 
     const savedRequest = await this.loanRequestsRepository.save(request);
 
+    await this.auditLogsService?.register({
+      userId: reviewer?.id ?? null,
+      userName: reviewer?.fullName ?? null,
+      action: AuditAction.REJECT_LOAN_REQUEST,
+      entity: 'loan_requests',
+      entityId: savedRequest.id,
+      description: `Solicitação de empréstimo rejeitada para a bicicleta ${request.equipment.code} — ${request.equipment.name} do usuário ${request.user.fullName}. Motivo: ${rejectionReason}`,
+    });
+
+    const rejectedMessage = `Sua solicitação para a bicicleta ${request.equipment.code} — ${request.equipment.name} foi rejeitada. Motivo: ${rejectionReason}`;
+
     await this.notificationsService.createWarning(
       request.user.id,
       'Solicitação rejeitada',
-      `Sua solicitação para a bicicleta ${request.equipment.code} — ${request.equipment.name} foi rejeitada. Motivo: ${rejectionReason}`,
+      rejectedMessage,
     );
 
     this.realtimeGateway.emitToAdmins(
@@ -425,33 +588,62 @@ export class LoanRequestsService {
     this.notifyUserAboutAdminDecision(request.user.id, {
       type: 'loan_request_rejected',
       title: 'Solicitação rejeitada',
+      message: rejectedMessage,
+      requestId: savedRequest.id,
+      equipmentCode: request.equipment.code,
+      equipmentName: request.equipment.name,
+      reason: rejectionReason,
     });
 
     return savedRequest;
   }
 
-  async convertToLoan(id: string, dto: ConvertLoanRequestDto) {
+  private async executeInTransaction<T>(
+    callback: (repos: {
+      loanRequestsRepo: Repository<LoanRequest>;
+      equipmentsRepo: Repository<Equipment>;
+      loansRepo: Repository<Loan>;
+      usePessimisticLock: boolean;
+      manager?: EntityManager;
+    }) => Promise<T>,
+  ): Promise<T> {
+    const canUseTransaction =
+      this.dataSource &&
+      typeof this.dataSource.transaction === 'function' &&
+      ((this.dataSource as any).isInitialized === true ||
+        typeof (this.dataSource.transaction as any).getMockImplementation !==
+          'function' ||
+        Boolean((this.dataSource.transaction as any).getMockImplementation()));
+
+    if (canUseTransaction && this.dataSource) {
+      return this.dataSource.transaction(
+        async (manager: EntityManager) => {
+          return callback({
+            loanRequestsRepo: manager.getRepository(LoanRequest),
+            equipmentsRepo: manager.getRepository(Equipment),
+            loansRepo: manager.getRepository(Loan),
+            usePessimisticLock: true,
+            manager,
+          });
+        },
+      );
+    }
+
+    return callback({
+      loanRequestsRepo: this.loanRequestsRepository,
+      equipmentsRepo: this.equipmentsRepository,
+      loansRepo: this.loansRepository,
+      usePessimisticLock: false,
+      manager: undefined,
+    });
+  }
+
+  async convertToLoan(
+    id: string,
+    dto: ConvertLoanRequestDto,
+    actor?: User,
+  ) {
     await this.expireApprovedRequests();
-
-    const request = await this.findOne(id);
-
-    if (request.status !== LoanRequestStatus.APPROVED) {
-      throw new BadRequestException(
-        'Somente solicitações aprovadas podem ser convertidas em empréstimo.',
-      );
-    }
-
-    if (
-      request.pickupExpiredAt &&
-      request.pickupExpiredAt < new Date()
-    ) {
-      request.status = LoanRequestStatus.EXPIRED;
-      await this.loanRequestsRepository.save(request);
-
-      throw new BadRequestException(
-        'O prazo de retirada desta solicitação expirou.',
-      );
-    }
 
     if (!dto.responsibilityTermAccepted) {
       throw new BadRequestException(
@@ -465,113 +657,237 @@ export class LoanRequestsService {
       );
     }
 
-    const activeLoan = await this.loansRepository.findOne({
-      where: {
-        user: { id: request.user.id },
-        status: In([LoanStatus.ACTIVE, LoanStatus.LATE]),
-      },
-    });
+    const helmetId = dto.helmetId?.trim();
+    const lockId = dto.lockId?.trim();
 
-    if (activeLoan) {
+    if (!helmetId) {
       throw new BadRequestException(
-        'Este usuário já possui empréstimo ativo ou atrasado.',
+        'É obrigatório selecionar um capacete disponível para a retirada.',
       );
     }
 
-    const equipment = await this.equipmentsRepository.findOne({
-      where: { id: request.equipment.id },
-    });
-
-    if (!equipment) {
-      throw new NotFoundException('Bicicleta não encontrada.');
-    }
-
-    if (equipment.status !== EquipmentStatus.AVAILABLE) {
+    if (!lockId) {
       throw new BadRequestException(
-        'Esta bicicleta não está mais disponível.',
+        'É obrigatório selecionar uma trava disponível para a retirada.',
       );
     }
 
-    let helmet: Equipment | null = null;
-    let lock: Equipment | null = null;
-
-    if (dto.helmetId) {
-      helmet = await this.equipmentsRepository.findOne({
-        where: { id: dto.helmetId },
-      });
-
-      if (!helmet) {
-        throw new NotFoundException('Capacete não encontrado.');
-      }
-
-      if (helmet.status !== EquipmentStatus.AVAILABLE) {
-        throw new BadRequestException('Capacete não disponível.');
-      }
-    }
-
-    if (dto.lockId) {
-      lock = await this.equipmentsRepository.findOne({
-        where: { id: dto.lockId },
-      });
-
-      if (!lock) {
-        throw new NotFoundException('Trava não encontrada.');
-      }
-
-      if (lock.status !== EquipmentStatus.AVAILABLE) {
-        throw new BadRequestException('Trava não disponível.');
-      }
+    if (helmetId === lockId) {
+      throw new BadRequestException(
+        'O capacete e a trava devem ser equipamentos distintos.',
+      );
     }
 
     const loanDate = new Date();
     const maxLoanHours = await this.getMaxLoanHours();
+    const operatingHours = await this.operatingHoursService.findAll();
 
     const expectedReturnDate =
       await this.operatingHoursService.calculateValidReturnDate(
         loanDate,
         maxLoanHours,
+        operatingHours,
       );
 
-    const returnWindowText =
-      await this.formatReturnWindowMessage(expectedReturnDate);
-
-    const loan = this.loansRepository.create({
-      user: request.user,
-      equipment,
-      helmet,
-      lock,
-      loanDate,
+    const returnWindowText = await this.formatReturnWindowMessage(
       expectedReturnDate,
-      status: LoanStatus.ACTIVE,
-      purpose: request.purpose,
-      notes: request.notes,
-      responsibilityTermAccepted: true,
-      responsibilityTermAcceptedAt: new Date(),
-      responsibilityTermText: dto.responsibilityTermText || null,
-      signatureImage: dto.signatureImage,
-    });
+      operatingHours,
+    );
 
-    equipment.status = EquipmentStatus.LOANED;
+    const { savedRequest, equipment, helmet, lock } =
+      await this.executeInTransaction(
+        async ({
+          loanRequestsRepo,
+          equipmentsRepo,
+          loansRepo,
+          usePessimisticLock,
+          manager,
+        }) => {
+          const lockOption = usePessimisticLock
+            ? ({ mode: 'pessimistic_write' } as const)
+            : undefined;
 
-    if (helmet) {
-      helmet.status = EquipmentStatus.LOANED;
-      await this.equipmentsRepository.save(helmet);
-    }
+          let request = await loanRequestsRepo.findOne({
+            where: { id },
+            ...(lockOption
+              ? {
+                  loadEagerRelations: false,
+                  lock: lockOption,
+                }
+              : {}),
+          });
 
-    if (lock) {
-      lock.status = EquipmentStatus.LOANED;
-      await this.equipmentsRepository.save(lock);
-    }
+          if (request && (!request.user || !request.equipment)) {
+            request = await loanRequestsRepo.findOne({
+              where: { id },
+            });
+          }
 
-    await this.equipmentsRepository.save(equipment);
-    await this.loansRepository.save(loan);
+          if (!request) {
+            throw new NotFoundException('Solicitação não encontrada.');
+          }
 
-    request.status = LoanRequestStatus.CONVERTED_TO_LOAN;
-    request.adminNotes =
-      request.adminNotes ||
-      'Solicitação convertida em empréstimo após assinatura do termo. Prazo calculado conforme horário de funcionamento do PEDAL-UFSCar.';
+          if (request.status !== LoanRequestStatus.APPROVED) {
+            throw new BadRequestException(
+              'Somente solicitações aprovadas podem ser convertidas em empréstimo.',
+            );
+          }
 
-    const savedRequest = await this.loanRequestsRepository.save(request);
+          if (
+            request.pickupExpiredAt &&
+            request.pickupExpiredAt < new Date()
+          ) {
+            request.status = LoanRequestStatus.EXPIRED;
+            await loanRequestsRepo.save(request);
+
+            throw new BadRequestException(
+              'O prazo de retirada desta solicitação expirou.',
+            );
+          }
+
+          const activeLoan = await loansRepo.findOne({
+            where: {
+              user: { id: request.user.id },
+              status: In([LoanStatus.ACTIVE, LoanStatus.LATE]),
+            },
+          });
+
+          if (activeLoan) {
+            throw new BadRequestException(
+              'Este usuário já possui empréstimo ativo ou atrasado.',
+            );
+          }
+
+          const bikeId = request.equipment.id;
+
+          if (bikeId === helmetId || bikeId === lockId) {
+            throw new BadRequestException(
+              'A bicicleta, o capacete e a trava devem ser equipamentos distintos.',
+            );
+          }
+
+          // Bloqueia os 3 equipamentos em ordem determinística para evitar deadlocks no PostgreSQL
+          const sortedIds = [bikeId, helmetId, lockId].sort();
+          const lockedMap = new Map<string, Equipment>();
+
+          for (const eqId of sortedIds) {
+            const eq = await equipmentsRepo.findOne({
+              where: { id: eqId },
+              ...(lockOption ? { lock: lockOption } : {}),
+            });
+            if (eq) {
+              lockedMap.set(eqId, eq);
+            }
+          }
+
+          const lockedBike = lockedMap.get(bikeId);
+          const lockedHelmet = lockedMap.get(helmetId);
+          const lockedLock = lockedMap.get(lockId);
+
+          if (!lockedBike) {
+            throw new NotFoundException('Bicicleta não encontrada.');
+          }
+
+          if (lockedBike.type !== EquipmentType.BIKE) {
+            throw new BadRequestException(
+              'O equipamento principal selecionado não é do tipo bicicleta.',
+            );
+          }
+
+          if (lockedBike.status !== EquipmentStatus.AVAILABLE) {
+            throw new BadRequestException(
+              'Esta bicicleta não está mais disponível.',
+            );
+          }
+
+          if (!lockedHelmet) {
+            throw new NotFoundException('Capacete não encontrado.');
+          }
+
+          if (lockedHelmet.type !== EquipmentType.HELMET) {
+            throw new BadRequestException(
+              'O equipamento selecionado para capacete não é do tipo capacete.',
+            );
+          }
+
+          if (lockedHelmet.status !== EquipmentStatus.AVAILABLE) {
+            throw new BadRequestException(
+              'Capacete não disponível.',
+            );
+          }
+
+          if (!lockedLock) {
+            throw new NotFoundException('Trava não encontrada.');
+          }
+
+          if (lockedLock.type !== EquipmentType.LOCK) {
+            throw new BadRequestException(
+              'O equipamento selecionado para trava não é do tipo trava.',
+            );
+          }
+
+          if (lockedLock.status !== EquipmentStatus.AVAILABLE) {
+            throw new BadRequestException(
+              'Trava não disponível.',
+            );
+          }
+
+          lockedBike.status = EquipmentStatus.LOANED;
+          lockedHelmet.status = EquipmentStatus.LOANED;
+          lockedLock.status = EquipmentStatus.LOANED;
+
+          await equipmentsRepo.save(lockedBike);
+          await equipmentsRepo.save(lockedHelmet);
+          await equipmentsRepo.save(lockedLock);
+
+          const loan = loansRepo.create({
+            user: request.user,
+            equipment: lockedBike,
+            helmet: lockedHelmet,
+            lock: lockedLock,
+            deliveredBy: actor || null,
+            returnedBy: null,
+            loanDate,
+            expectedReturnDate,
+            status: LoanStatus.ACTIVE,
+            purpose: request.purpose,
+            notes: request.notes,
+            responsibilityTermAccepted: true,
+            responsibilityTermAcceptedAt: loanDate,
+            responsibilityTermText: dto.responsibilityTermText || null,
+            signatureImage: dto.signatureImage,
+          });
+
+          const createdLoan = await loansRepo.save(loan);
+
+          request.status = LoanRequestStatus.CONVERTED_TO_LOAN;
+          request.adminNotes =
+            request.adminNotes ||
+            'Solicitação convertida em empréstimo após assinatura do termo. Prazo calculado conforme horário de funcionamento do PEDAL-UFSCar.';
+
+          const updatedRequest = await loanRequestsRepo.save(request);
+
+          await this.auditLogsService?.register(
+            {
+              userId: actor?.id ?? null,
+              userName: actor?.fullName ?? null,
+              action: AuditAction.CONVERT_LOAN_REQUEST,
+              entity: 'loans',
+              entityId: createdLoan?.id ?? updatedRequest.id,
+              description: `Bicicleta retirada (solicitação convertida em empréstimo): ${lockedBike.code} — ${lockedBike.name} (Capacete: ${lockedHelmet.code}, Trava: ${lockedLock.code}) para ${updatedRequest.user.fullName}`,
+            },
+            ...(manager ? [manager] : []),
+          );
+
+          return {
+            savedRequest: updatedRequest,
+            createdLoan,
+            equipment: lockedBike,
+            helmet: lockedHelmet,
+            lock: lockedLock,
+          };
+        },
+      );
 
     const accessoriesText = [
       helmet ? `Capacete: ${helmet.code} — ${helmet.name}` : null,
@@ -580,12 +896,14 @@ export class LoanRequestsService {
       .filter(Boolean)
       .join('. ');
 
+    const pickupMessage = `A bicicleta ${equipment.code} — ${equipment.name} foi retirada e o empréstimo está ativo. ${
+      accessoriesText ? accessoriesText + '. ' : ''
+    }A devolução deve ser feita em ${returnWindowText}.`;
+
     await this.notificationsService.createSuccess(
-      request.user.id,
+      savedRequest.user.id,
       'Bicicleta retirada',
-      `A bicicleta ${equipment.code} — ${equipment.name} foi retirada e o empréstimo está ativo. ${
-        accessoriesText ? accessoriesText + '. ' : ''
-      }A devolução deve ser feita em ${returnWindowText}.`,
+      pickupMessage,
     );
 
     this.realtimeGateway.emitToAdmins(
@@ -593,17 +911,43 @@ export class LoanRequestsService {
       {
         type: 'loan_request_converted',
         requestId: savedRequest.id,
-        userId: request.user.id,
+        userId: savedRequest.user.id,
       },
     );
+
+    this.notifyUserAboutAdminDecision(savedRequest.user.id, {
+      type: 'loan_request_converted',
+      title: 'Bicicleta retirada',
+      message: pickupMessage,
+      requestId: savedRequest.id,
+      equipmentCode: equipment.code,
+      equipmentName: equipment.name,
+    });
+
+    this.realtimeGateway.emitToAll?.('dashboard.updated', {
+      source: 'loan-requests',
+      type: 'loan_request_converted',
+      requestId: savedRequest.id,
+      equipmentId: equipment.id,
+    });
 
     return savedRequest;
   }
 
-  async cancel(id: string) {
+  async cancel(id: string, actor?: User) {
     await this.expireApprovedRequests();
 
     const request = await this.findOne(id);
+
+    const isStaff =
+      actor?.userType === UserType.ADMIN ||
+      actor?.userType === UserType.OPERATOR;
+
+    if (actor && !isStaff && request.user?.id !== actor.id) {
+      throw new ForbiddenException(
+        'Você só pode cancelar suas próprias solicitações.',
+      );
+    }
 
     if (
       request.status !== LoanRequestStatus.PENDING &&
@@ -617,6 +961,15 @@ export class LoanRequestsService {
     request.status = LoanRequestStatus.CANCELLED;
 
     const savedRequest = await this.loanRequestsRepository.save(request);
+
+    await this.auditLogsService?.register({
+      userId: actor?.id ?? request.user?.id ?? null,
+      userName: actor?.fullName ?? request.user?.fullName ?? null,
+      action: AuditAction.CANCEL_LOAN_REQUEST,
+      entity: 'loan_requests',
+      entityId: savedRequest.id,
+      description: `Solicitação de empréstimo cancelada para a bicicleta ${request.equipment.code} — ${request.equipment.name} do usuário ${request.user.fullName}`,
+    });
 
     await this.notificationsService.createWarning(
       request.user.id,

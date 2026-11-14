@@ -1,4 +1,13 @@
-import { Body, Controller, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -16,8 +25,8 @@ export class MaintenanceController {
 
   @Roles(UserType.ADMIN, UserType.OPERATOR, UserType.MECHANIC)
   @Post()
-  create(@Body() dto: CreateMaintenanceDto) {
-    return this.maintenanceService.create(dto);
+  create(@Body() dto: CreateMaintenanceDto, @Req() req: any) {
+    return this.maintenanceService.create(dto, req?.user);
   }
 
   @Roles(UserType.ADMIN, UserType.OPERATOR, UserType.MECHANIC)
@@ -34,7 +43,11 @@ export class MaintenanceController {
 
   @Roles(UserType.ADMIN, UserType.MECHANIC)
   @Patch(':id/finish')
-  finish(@Param('id') id: string, @Body() dto: FinishMaintenanceDto) {
-    return this.maintenanceService.finish(id, dto);
+  finish(
+    @Param('id') id: string,
+    @Body() dto: FinishMaintenanceDto,
+    @Req() req: any,
+  ) {
+    return this.maintenanceService.finish(id, dto, req?.user);
   }
 }

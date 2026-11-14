@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
 import {
+  AlertTriangle,
   Ban,
   CheckCircle2,
   Download,
@@ -21,6 +22,7 @@ import {
 
 import { api } from '../api/api';
 import { DashboardLayout } from '../layouts/DashboardLayout';
+import { getThumbnailUrl } from '../utils/cloudinaryImage';
 import { exportToCsv } from '../utils/exportCsv';
 
 interface User {
@@ -36,6 +38,7 @@ interface User {
   ufscarNumber: string | null;
   courseOrDepartment: string | null;
   address: string | null;
+  residenceProofInOwnName?: boolean | null;
   userType: string;
   status: string;
   racialIdentity: string | null;
@@ -669,8 +672,10 @@ export default function UsersPage() {
                             className="block"
                           >
                             <img
-                              src={user.photoUrl}
+                              src={getThumbnailUrl(user.photoUrl, 112, 112)}
                               alt={user.fullName}
+                              loading="lazy"
+                              decoding="async"
                               className="h-14 w-14 rounded-2xl object-cover ring-2 ring-slate-100 transition hover:scale-105"
                             />
                           </button>
@@ -1294,6 +1299,13 @@ function UserDetailsModal({
     }
   }
 
+  const hasEnrollmentCert = documents.some(
+    (doc) => doc.type === 'atestado_matricula',
+  );
+  const hasResidenceDeclaration = documents.some(
+    (doc) => doc.type === 'declaracao_residencia',
+  );
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
       <div className="max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl">
@@ -1372,6 +1384,14 @@ function UserDetailsModal({
           <InfoItem label="Curso / Departamento" value={user.courseOrDepartment} />
           <InfoItem label="Endereço / Moradia / Campus" value={user.address} />
           <InfoItem
+            label="Comprovante de residência em nome próprio"
+            value={
+              user.residenceProofInOwnName === false
+                ? 'Não (Exige Declaração de Residência assinada)'
+                : 'Sim'
+            }
+          />
+          <InfoItem
             label="Identidade racial"
             value={user.racialIdentity}
           />
@@ -1400,6 +1420,29 @@ function UserDetailsModal({
             <FileText size={20} />
             Documentos enviados
           </h3>
+
+          {user.residenceProofInOwnName === false && (
+            <div className="mb-4 flex items-start gap-2 rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-900">
+              <AlertTriangle size={16} className="mt-0.5 shrink-0 text-amber-600" />
+              <span>
+                O usuário informou que o comprovante de residência <strong>não está em seu nome</strong>. Verifique tanto o <strong>Comprovante de Endereço</strong> quanto a <strong>Declaração de Residência</strong> assinada pelo titular.
+                {!loadingDocuments && !hasResidenceDeclaration && (
+                  <strong className="ml-1 text-red-700">
+                    (Atenção: Declaração de Residência não localizada nos anexos!)
+                  </strong>
+                )}
+              </span>
+            </div>
+          )}
+
+          {user.userType === 'student' && !loadingDocuments && !hasEnrollmentCert && (
+            <div className="mb-4 flex items-start gap-2 rounded-2xl border border-indigo-200 bg-indigo-50 p-3 text-xs font-semibold text-indigo-900">
+              <AlertTriangle size={16} className="mt-0.5 shrink-0 text-indigo-600" />
+              <span>
+                Cadastro de discente sem <strong>Atestado de Matrícula</strong> anexado (pode tratar-se de cadastro anterior à exigência ou envio pendente).
+              </span>
+            </div>
+          )}
 
           {loadingDocuments ? (
             <p className="text-sm font-semibold text-slate-500">
@@ -1638,7 +1681,9 @@ function translateDocumentType(type: string) {
   const map: Record<string, string> = {
     rg_cin: 'RG, CIN ou CRNM',
     ra_identidade_funcional: 'RA ou Identidade Funcional',
+    atestado_matricula: 'Atestado de Matrícula',
     comprovante_endereco: 'Comprovante de Endereço',
+    declaracao_residencia: 'Declaração de Residência',
   };
 
   return map[type] || type;

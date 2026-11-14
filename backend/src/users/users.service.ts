@@ -50,6 +50,20 @@ export class UsersService {
     private readonly cloudinaryService: CloudinaryService,
   ) {}
 
+  private sanitizeUser<T extends Partial<User>>(user: T): T {
+    if (!user) return user;
+    const {
+      passwordHash: _passwordHash,
+      photoPublicId: _photoPublicId,
+      pendingCpf: _pendingCpf,
+      pendingRg: _pendingRg,
+      pendingBirthDate: _pendingBirthDate,
+      pendingUfscarNumber: _pendingUfscarNumber,
+      ...safeUser
+    } = user as any;
+    return safeUser as T;
+  }
+
   private notifyAdminsAboutUserRequest(payload?: any) {
     this.realtimeGateway.emitToAdmins('users.updated', payload || {});
 
@@ -67,7 +81,7 @@ export class UsersService {
     );
   }
 
-  async create(createUserDto: CreateUserDto) {
+  async create(createUserDto: CreateUserDto, actor?: User) {
     const existingUser = await this.usersRepository.findOne({
       where: { email: createUserDto.email },
     });
@@ -95,6 +109,8 @@ export class UsersService {
       ufscarNumber: createUserDto.ufscarNumber || null,
       courseOrDepartment: createUserDto.courseOrDepartment || null,
       address: createUserDto.address || null,
+      residenceProofInOwnName:
+        createUserDto.residenceProofInOwnName ?? true,
 
       racialIdentity: createUserDto.racialIdentity || null,
       indigenousPeople:
@@ -117,6 +133,8 @@ export class UsersService {
     const savedUser = await this.usersRepository.save(user);
 
     await this.auditLogsService.register({
+      userId: actor?.id ?? savedUser.id,
+      userName: actor?.fullName ?? savedUser.fullName,
       action: AuditAction.CREATE_USER,
       entity: 'users',
       entityId: savedUser.id,
@@ -129,7 +147,7 @@ export class UsersService {
       title: 'Novo cadastro recebido',
     });
 
-    return savedUser;
+    return this.sanitizeUser(savedUser);
   }
 
   async createInternalUser(dto: CreateInternalUserDto, actor?: User) {
@@ -169,6 +187,7 @@ export class UsersService {
       ufscarNumber: null,
       courseOrDepartment: 'Usuário interno do sistema',
       address: null,
+      residenceProofInOwnName: true,
 
       racialIdentity: null,
       indigenousPeople: null,
@@ -196,15 +215,21 @@ export class UsersService {
       description: `Usuário interno criado: ${savedUser.fullName} (${savedUser.email})`,
     });
 
-    return savedUser;
+    return this.sanitizeUser(savedUser);
   }
 
   async createWithPassword(data: Partial<User>) {
-    const user = this.usersRepository.create(data);
+    const user = this.usersRepository.create({
+      ...data,
+      residenceProofInOwnName:
+        data.residenceProofInOwnName ?? true,
+    });
 
     const savedUser = await this.usersRepository.save(user);
 
     await this.auditLogsService.register({
+      userId: savedUser.id,
+      userName: savedUser.fullName,
       action: AuditAction.CREATE_USER,
       entity: 'users',
       entityId: savedUser.id,
@@ -217,7 +242,7 @@ export class UsersService {
       title: 'Novo cadastro recebido',
     });
 
-    return savedUser;
+    return this.sanitizeUser(savedUser);
   }
 
   async findByEmail(email: string) {
@@ -226,12 +251,48 @@ export class UsersService {
     });
   }
 
+  async findByEmailWithPassword(email: string) {
+    if (typeof this.usersRepository.createQueryBuilder === 'function') {
+      return this.usersRepository
+        .createQueryBuilder('user')
+        .addSelect('user.passwordHash')
+        .where('user.email = :email', { email })
+        .getOne();
+    }
+
+    return this.usersRepository.findOne({
+      where: { email },
+    });
+  }
+
   async findAll() {
-    return this.usersRepository.find({
+    const users = await this.usersRepository.find({
       order: {
         createdAt: 'DESC',
       },
     });
+
+    return users.map((user) => this.sanitizeUser(user));
+  }
+
+  async findOneForAuth(id: string) {
+    const user = await this.usersRepository.findOne({
+      where: { id },
+      select: {
+        id: true,
+        fullName: true,
+        email: true,
+        userType: true,
+        status: true,
+        termsAccepted: true,
+      },
+    });
+
+    if (!user) {
+      throw new NotFoundException('Usuário não encontrado.');
+    }
+
+    return this.sanitizeUser(user);
   }
 
   async findOne(id: string) {
@@ -246,7 +307,7 @@ export class UsersService {
       throw new NotFoundException('Usuário não encontrado.');
     }
 
-    return user;
+    return this.sanitizeUser(user);
   }
 
   async update(id: string, dto: UpdateUserDto, actor?: User) {
@@ -276,6 +337,10 @@ export class UsersService {
       ufscarNumber: dto.ufscarNumber !== undefined ? dto.ufscarNumber?.trim() || null : user.ufscarNumber,
       courseOrDepartment: dto.courseOrDepartment !== undefined ? dto.courseOrDepartment?.trim() || null : user.courseOrDepartment,
       address: dto.address !== undefined ? dto.address?.trim() || null : user.address,
+      residenceProofInOwnName:
+        dto.residenceProofInOwnName !== undefined
+          ? dto.residenceProofInOwnName
+          : user.residenceProofInOwnName,
       userType: dto.userType ?? user.userType,
       status: dto.status ?? user.status,
     });
@@ -291,7 +356,7 @@ export class UsersService {
       description: `Usuário editado: ${savedUser.fullName} (${savedUser.email})`,
     });
 
-    return savedUser;
+    return this.sanitizeUser(savedUser);
   }
 
   async remove(id: string, actor?: User) {
@@ -420,11 +485,11 @@ export class UsersService {
       message: 'Foto de perfil atualizada com sucesso.',
       photoUrl: savedUser.photoUrl,
       photoPublicId: savedUser.photoPublicId,
-      user: savedUser,
+      user: this.sanitizeUser(savedUser),
     };
   }
 
-  async acceptTerms(id: string, termsVersion: string) {
+  async acceptTerms(id: string, termsVersion: string, actor?: User) {
     const user = await this.findOne(id);
 
     if (user.status !== UserStatus.APPROVED) {
@@ -446,6 +511,8 @@ export class UsersService {
     const savedUser = await this.usersRepository.save(user);
 
     await this.auditLogsService.register({
+      userId: actor?.id ?? savedUser.id,
+      userName: actor?.fullName ?? savedUser.fullName,
       action: AuditAction.ACCEPT_TERMS,
       entity: 'users',
       entityId: savedUser.id,
@@ -458,7 +525,7 @@ export class UsersService {
       'Você aceitou os termos gerais de uso do PEDAL-UFSCar e já pode solicitar bicicletas.',
     );
 
-    return savedUser;
+    return this.sanitizeUser(savedUser);
   }
 
   async approve(id: string, actor?: User) {
@@ -493,7 +560,7 @@ export class UsersService {
       title: 'Cadastro aprovado',
     });
 
-    return savedUser;
+    return this.sanitizeUser(savedUser);
   }
 
   async suspend(id: string, actor?: User) {
@@ -528,7 +595,7 @@ export class UsersService {
       title: 'Cadastro suspenso',
     });
 
-    return savedUser;
+    return this.sanitizeUser(savedUser);
   }
 
   async suspendForLateLoan(id: string) {
@@ -539,6 +606,8 @@ export class UsersService {
     const savedUser = await this.usersRepository.save(user);
 
     await this.auditLogsService.register({
+      userId: null,
+      userName: 'Sistema',
       action: AuditAction.SUSPEND_USER,
       entity: 'users',
       entityId: savedUser.id,
@@ -561,7 +630,7 @@ export class UsersService {
       title: 'Cadastro suspenso por atraso',
     });
 
-    return savedUser;
+    return this.sanitizeUser(savedUser);
   }
 
   async block(id: string, actor?: User) {
@@ -596,7 +665,7 @@ export class UsersService {
       title: 'Cadastro bloqueado',
     });
 
-    return savedUser;
+    return this.sanitizeUser(savedUser);
   }
 
   async cancel(id: string, actor?: User) {
@@ -631,13 +700,14 @@ export class UsersService {
       title: 'Cadastro cancelado',
     });
 
-    return savedUser;
+    return this.sanitizeUser(savedUser);
   }
 
   async uploadDocument(
     id: string,
     file: Express.Multer.File,
     type: UserDocumentType,
+    actor?: User,
   ) {
     if (!file) {
       throw new BadRequestException(
@@ -670,7 +740,7 @@ export class UsersService {
 
     if (!allowedMimeTypes.includes(file.mimetype)) {
       throw new BadRequestException(
-        'Formato inválido. Envie PDF, JPG ou PNG.',
+        'Formato inválido. Envie PDF, JPG, JPEG ou PNG.',
       );
     }
 
@@ -744,6 +814,8 @@ export class UsersService {
     }
 
     await this.auditLogsService.register({
+      userId: actor?.id ?? user.id,
+      userName: actor?.fullName ?? user.fullName,
       action: AuditAction.UPDATE_USER,
       entity: 'user_documents',
       entityId: savedDocument.id,

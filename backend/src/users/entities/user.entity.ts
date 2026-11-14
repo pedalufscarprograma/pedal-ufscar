@@ -58,6 +58,7 @@ export class User {
     type: 'varchar',
     length: 255,
     nullable: true,
+    select: false,
   })
   passwordHash!: string | null;
 
@@ -120,6 +121,14 @@ export class User {
     nullable: true,
   })
   address!: string | null;
+
+  @Column({
+    name: 'residence_proof_in_own_name',
+    type: 'boolean',
+    default: true,
+    nullable: true,
+  })
+  residenceProofInOwnName!: boolean | null;
 
   @Column({
     name: 'user_type',

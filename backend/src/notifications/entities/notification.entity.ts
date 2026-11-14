@@ -21,7 +21,7 @@ export class Notification {
   id!: string;
 
   @ManyToOne(() => User, {
-    eager: true,
+    eager: false,
     nullable: false,
   })
   user!: User;

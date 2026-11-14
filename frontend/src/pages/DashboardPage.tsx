@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import {
@@ -24,6 +24,7 @@ import {
 
 import { api } from '../api/api';
 import { DashboardLayout } from '../layouts/DashboardLayout';
+import { socket } from '../realtime/socket';
 
 interface DashboardStats {
   users: {
@@ -57,26 +58,58 @@ interface DashboardStats {
 export default function DashboardPage() {
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [loading, setLoading] = useState(true);
+  const realtimeTimerRef = useRef<number | null>(null);
 
-  async function loadStats() {
+  async function loadStats(silent = false) {
     try {
-      setLoading(true);
+      if (!silent) {
+        setLoading(true);
+      }
 
       const response = await api.get('/dashboard/stats');
 
       setStats(response.data);
     } catch (error: any) {
-      toast.error(
-        error?.response?.data?.message ||
-          'Erro ao carregar dashboard.',
-      );
+      if (!silent) {
+        toast.error(
+          error?.response?.data?.message ||
+            'Erro ao carregar dashboard.',
+        );
+      }
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
   }
 
   useEffect(() => {
-    loadStats();
+    loadStats(false);
+
+    function handleRealtimeUpdate() {
+      if (realtimeTimerRef.current !== null) {
+        window.clearTimeout(realtimeTimerRef.current);
+      }
+      realtimeTimerRef.current = window.setTimeout(() => {
+        realtimeTimerRef.current = null;
+        loadStats(true);
+      }, 200);
+    }
+
+    socket.on('dashboard.updated', handleRealtimeUpdate);
+    socket.on('loan-requests.updated', handleRealtimeUpdate);
+    socket.on('loan-renewals.updated', handleRealtimeUpdate);
+    socket.on('users.updated', handleRealtimeUpdate);
+
+    return () => {
+      if (realtimeTimerRef.current !== null) {
+        window.clearTimeout(realtimeTimerRef.current);
+      }
+      socket.off('dashboard.updated', handleRealtimeUpdate);
+      socket.off('loan-requests.updated', handleRealtimeUpdate);
+      socket.off('loan-renewals.updated', handleRealtimeUpdate);
+      socket.off('users.updated', handleRealtimeUpdate);
+    };
   }, []);
 
   const userChartData = [
@@ -158,7 +191,7 @@ export default function DashboardPage() {
           </div>
 
           <button
-            onClick={loadStats}
+            onClick={() => loadStats(false)}
             className="rounded-xl bg-blue-600 px-5 py-3 font-bold text-white shadow-lg shadow-blue-950/20 transition hover:bg-blue-700"
           >
             Atualizar dados

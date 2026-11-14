@@ -17,6 +17,8 @@ import { OperatingHoursModule } from './operating-hours/operating-hours.module';
 import { LostReportsModule } from './lost-reports/lost-reports.module';
 import { RealtimeModule } from './realtime/realtime.module';
 import { CloudinaryModule } from './cloudinary/cloudinary.module';
+import { PedalUfscarImprovements1762099200000 } from './database/migrations/1762099200000-PedalUfscarImprovements';
+import { PerformanceOptimizationIndexes1762185600000 } from './database/migrations/1762185600000-PerformanceOptimizationIndexes';
 
 @Module({
   imports: [
@@ -33,13 +35,27 @@ import { CloudinaryModule } from './cloudinary/cloudinary.module';
 
       useFactory: (config: ConfigService) => {
         const databaseUrl = config.get<string>('DATABASE_URL');
+        const nodeEnv =
+          config.get<string>('NODE_ENV') ||
+          process.env.NODE_ENV ||
+          'development';
+        const isProduction = nodeEnv === 'production';
+        const synchronize =
+          !isProduction &&
+          config.get<string>('DB_SYNCHRONIZE', 'false') === 'true';
+        const migrations = [
+          PedalUfscarImprovements1762099200000,
+          PerformanceOptimizationIndexes1762185600000,
+        ];
 
         if (databaseUrl) {
           return {
             type: 'postgres',
             url: databaseUrl,
             autoLoadEntities: true,
-            synchronize: true,
+            synchronize,
+            migrations,
+            migrationsRun: false,
             ssl: {
               rejectUnauthorized: false,
             },
@@ -54,7 +70,9 @@ import { CloudinaryModule } from './cloudinary/cloudinary.module';
           password: config.get<string>('DB_PASSWORD'),
           database: config.get<string>('DB_NAME'),
           autoLoadEntities: true,
-          synchronize: true,
+          synchronize,
+          migrations,
+          migrationsRun: false,
         };
       },
     }),

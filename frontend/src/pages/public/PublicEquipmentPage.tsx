@@ -37,6 +37,7 @@ export default function PublicEquipmentPage() {
   const [equipment, setEquipment] = useState<Equipment | null>(null);
   const [loading, setLoading] = useState(true);
   const [requesting, setRequesting] = useState(false);
+  const [purpose, setPurpose] = useState('');
 
   function getLoggedUser() {
     const userText = localStorage.getItem('public_user');
@@ -87,11 +88,13 @@ export default function PublicEquipmentPage() {
       return;
     }
 
-    const purpose =
-      prompt(
-        `Informe a finalidade do uso da bicicleta ${equipment.code}:`,
-        'Deslocamento no campus.',
-      ) || 'Deslocamento no campus.';
+    const trimmedPurpose = purpose.trim();
+    if (!trimmedPurpose) {
+      toast.warning(
+        'A finalidade do empréstimo é obrigatória. Informe por que você precisa da bicicleta.',
+      );
+      return;
+    }
 
     const expectedReturnDate = new Date();
     expectedReturnDate.setHours(expectedReturnDate.getHours() + 24);
@@ -103,7 +106,7 @@ export default function PublicEquipmentPage() {
         userId: user.id,
         equipmentId: equipment.id,
         expectedReturnDate: expectedReturnDate.toISOString(),
-        purpose,
+        purpose: trimmedPurpose,
       });
 
       toast.success('Solicitação enviada com sucesso!');
@@ -187,14 +190,29 @@ export default function PublicEquipmentPage() {
               </div>
 
               {equipment.status === 'available' ? (
-                <button
-                  onClick={handleRequestThisBike}
-                  disabled={requesting}
-                  className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-green-600 px-5 py-3 font-black text-white shadow-lg shadow-green-950/20 transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  <Send size={18} />
-                  {requesting ? 'Enviando...' : 'Solicitar esta bicicleta'}
-                </button>
+                <div className="mt-6">
+                  <label className="flex flex-col gap-2">
+                    <span className="text-sm font-bold text-slate-700">
+                      Finalidade do empréstimo (obrigatório) *
+                    </span>
+                    <textarea
+                      value={purpose}
+                      onChange={(event) => setPurpose(event.target.value)}
+                      placeholder="Explique por que você precisa da bicicleta..."
+                      required
+                      className="min-h-24 rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none transition focus:border-green-500 focus:ring-4 focus:ring-green-100"
+                    />
+                  </label>
+
+                  <button
+                    onClick={handleRequestThisBike}
+                    disabled={requesting}
+                    className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-green-600 px-5 py-3 font-black text-white shadow-lg shadow-green-950/20 transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    <Send size={18} />
+                    {requesting ? 'Enviando...' : 'Solicitar esta bicicleta'}
+                  </button>
+                </div>
               ) : (
                 <div className="mt-6 rounded-2xl bg-slate-100 p-4 text-center text-sm font-bold text-slate-500">
                   Esta bicicleta não está disponível para solicitação no momento.

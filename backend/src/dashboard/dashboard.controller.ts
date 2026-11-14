@@ -17,4 +17,10 @@ export class DashboardController {
   getStats() {
     return this.dashboardService.getStats();
   }
+
+  @Roles(UserType.ADMIN, UserType.OPERATOR, UserType.MECHANIC)
+  @Get('alerts')
+  getAlerts() {
+    return this.dashboardService.getAlerts();
+  }
 }

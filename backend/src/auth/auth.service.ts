@@ -20,6 +20,7 @@ import { PasswordResetToken } from './entities/password-reset-token.entity';
 import {
   User,
   UserStatus,
+  UserType,
 } from '../users/entities/user.entity';
 
 import { UsersService } from '../users/users.service';
@@ -38,7 +39,21 @@ export class AuthService {
   ) {}
 
   private sanitizeUser(user: User) {
-    const { passwordHash, ...safeUser } = user;
+    const {
+      passwordHash,
+      photoPublicId: _photoPublicId,
+      pendingCpf: _pendingCpf,
+      pendingRg: _pendingRg,
+      pendingBirthDate: _pendingBirthDate,
+      pendingUfscarNumber: _pendingUfscarNumber,
+      ...safeUser
+    } = user as User & {
+      photoPublicId?: string | null;
+      pendingCpf?: string | null;
+      pendingRg?: string | null;
+      pendingBirthDate?: string | null;
+      pendingUfscarNumber?: string | null;
+    };
     return safeUser;
   }
 
@@ -105,213 +120,106 @@ export class AuthService {
           subject:
             'Código de recuperação de senha - PEDAL UFSCar',
 
-          htmlContent: `
-            <!DOCTYPE html>
-            <html lang="pt-BR">
-              <head>
-                <meta charset="UTF-8" />
-                <meta
-                  name="viewport"
-                  content="width=device-width, initial-scale=1.0"
-                />
-
-                <title>
-                  Recuperação de senha - PEDAL UFSCar
-                </title>
-              </head>
-
-              <body
-                style="
-                  margin: 0;
-                  padding: 0;
-                  background-color: #f1f5f9;
-                  font-family: Arial, Helvetica, sans-serif;
-                  color: #172033;
-                "
-              >
-                <table
-                  width="100%"
-                  cellpadding="0"
-                  cellspacing="0"
-                  role="presentation"
-                  style="
-                    background-color: #f1f5f9;
-                    padding: 32px 16px;
-                  "
-                >
-                  <tr>
-                    <td align="center">
-                      <table
-                        width="100%"
-                        cellpadding="0"
-                        cellspacing="0"
-                        role="presentation"
-                        style="
-                          max-width: 600px;
-                          background-color: #ffffff;
-                          border-radius: 16px;
-                          overflow: hidden;
-                          box-shadow: 0 8px 24px
-                            rgba(15, 23, 42, 0.08);
-                        "
-                      >
-                        <tr>
-                          <td
-                            align="center"
-                            style="
-                              padding: 28px;
-                              background-color: #166534;
-                              color: #ffffff;
-                            "
-                          >
-                            <h1
-                              style="
-                                margin: 0;
-                                font-size: 28px;
-                              "
-                            >
-                              PEDAL UFSCar
-                            </h1>
-
-                            <p
-                              style="
-                                margin: 8px 0 0;
-                                font-size: 15px;
-                              "
-                            >
-                              Programa de Empréstimo de Bicicletas
-                            </p>
-                          </td>
-                        </tr>
-
-                        <tr>
-                          <td style="padding: 32px;">
-                            <h2
-                              style="
-                                margin-top: 0;
-                                color: #0f172a;
-                              "
-                            >
-                              Recuperação de senha
-                            </h2>
-
-                            <p>Olá,</p>
-
-                            <p
-                              style="
-                                line-height: 1.7;
-                                color: #475569;
-                              "
-                            >
-                              Recebemos uma solicitação para
-                              redefinir a senha da sua conta no
-                              sistema PEDAL UFSCar.
-                            </p>
-
-                            <p
-                              style="
-                                line-height: 1.7;
-                                color: #475569;
-                              "
-                            >
-                              Digite o código abaixo na página de
-                              recuperação:
-                            </p>
-
-                            <div
-                              style="
-                                margin: 28px 0;
-                                padding: 22px;
-                                background-color: #f0fdf4;
-                                border: 1px solid #bbf7d0;
-                                border-radius: 12px;
-                                text-align: center;
-                                font-size: 34px;
-                                font-weight: bold;
-                                letter-spacing: 8px;
-                                color: #166534;
-                              "
-                            >
-                              ${code}
-                            </div>
-
-                            <p
-                              style="
-                                line-height: 1.7;
-                                color: #475569;
-                              "
-                            >
-                              Este código é válido por
-                              <strong>15 minutos</strong> e pode ser
-                              utilizado apenas uma vez.
-                            </p>
-
-                            <p
-                              style="
-                                line-height: 1.7;
-                                color: #475569;
-                              "
-                            >
-                              Caso você não tenha solicitado a
-                              recuperação, ignore este e-mail. Sua
-                              senha continuará a mesma.
-                            </p>
-
-                            <p
-                              style="
-                                margin-top: 32px;
-                                line-height: 1.7;
-                              "
-                            >
-                              Atenciosamente,<br />
-                              <strong>Equipe PEDAL UFSCar</strong>
-                            </p>
-                          </td>
-                        </tr>
-
-                        <tr>
-                          <td
-                            align="center"
-                            style="
-                              padding: 18px;
-                              background-color: #f8fafc;
-                              color: #64748b;
-                              font-size: 12px;
-                            "
-                          >
-                            Esta é uma mensagem automática de
-                            segurança. Não informe este código a
-                            outras pessoas.
-                          </td>
-                        </tr>
-                      </table>
-                    </td>
-                  </tr>
-                </table>
-              </body>
-            </html>
-          `,
-
           textContent: `
-  PEDAL UFSCar
+PEDAL - UFSCar
 
-  Recuperação de senha
+Recebemos uma solicitação para redefinir sua senha.
 
-  Recebemos uma solicitação para redefinir a senha da sua conta.
+Seu código de recuperação é: ${code}
 
-  Código de recuperação: ${code}
+Este código expira em 15 minutos.
 
-  Este código é válido por 15 minutos e pode ser utilizado apenas uma vez.
-
-  Caso você não tenha solicitado esta recuperação, ignore esta mensagem.
-
-  Equipe PEDAL UFSCar
+Se você não solicitou a alteração de senha, ignore este e-mail.
           `.trim(),
 
-          tags: [
-            'recuperacao-senha',
-            'pedal-ufscar',
-          ],
+          htmlContent: `
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Recuperação de Senha - PEDAL UFSCar</title>
+</head>
+<body style="margin:0; padding:0; background-color:#f1f5f9; font-family:Arial, Helvetica, sans-serif; color:#0f172a;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f1f5f9; padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px; background-color:#ffffff; border-radius:24px; overflow:hidden; box-shadow:0 10px 30px rgba(15,23,42,0.08);">
+          <tr>
+            <td style="background:linear-gradient(135deg, #0f172a 0%, #1e293b 100%); padding:32px; text-align:center;">
+              <div style="display:inline-block; background-color:#2563eb; color:#ffffff; font-size:13px; font-weight:bold; padding:8px 16px; border-radius:999px; letter-spacing:0.5px;">
+                PEDAL - UFSCar
+              </div>
+
+              <h1 style="margin:18px 0 8px 0; color:#ffffff; font-size:26px; font-weight:800;">
+                Recuperação de senha
+              </h1>
+
+              <p style="margin:0; color:#cbd5e1; font-size:14px;">
+                Sistema de Empréstimo de Bicicletas da UFSCar
+              </p>
+            </td>
+          </tr>
+
+          <tr>
+            <td style="padding:36px 32px;">
+              <p style="margin:0 0 16px 0; font-size:16px; line-height:1.6; color:#334155;">
+                Olá,
+              </p>
+
+              <p style="margin:0 0 24px 0; font-size:15px; line-height:1.7; color:#475569;">
+                Recebemos uma solicitação para redefinir a senha da sua conta no
+                <strong>PEDAL - UFSCar</strong>.
+                Utilize o código abaixo para continuar o processo:
+              </p>
+
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:28px 0;">
+                <tr>
+                  <td align="center">
+                    <div style="display:inline-block; background-color:#eff6ff; border:2px dashed #2563eb; border-radius:20px; padding:20px 36px;">
+                      <span style="font-size:12px; font-weight:bold; text-transform:uppercase; letter-spacing:1.5px; color:#1d4ed8; display:block; margin-bottom:8px;">
+                        Código de verificação
+                      </span>
+
+                      <span style="font-size:34px; font-weight:900; letter-spacing:8px; color:#0f172a;">
+                        ${code}
+                      </span>
+                    </div>
+                  </td>
+                </tr>
+              </table>
+
+              <div style="background-color:#f8fafc; border-left:4px solid #2563eb; border-radius:12px; padding:16px 18px; margin:24px 0;">
+                <p style="margin:0; font-size:14px; line-height:1.6; color:#334155;">
+                  <strong>Validade:</strong> este código expira em <strong>15 minutos</strong>.
+                </p>
+              </div>
+
+              <p style="margin:24px 0 0 0; font-size:14px; line-height:1.6; color:#64748b;">
+                Se você não solicitou a redefinição de senha, pode ignorar este e-mail com segurança. Nenhuma alteração será feita na sua conta.
+              </p>
+            </td>
+          </tr>
+
+          <tr>
+            <td style="background-color:#f8fafc; border-top:1px solid #e2e8f0; padding:24px 32px; text-align:center;">
+              <p style="margin:0 0 6px 0; font-size:13px; font-weight:bold; color:#334155;">
+                PEDAL - UFSCar
+              </p>
+
+              <p style="margin:0; font-size:12px; color:#94a3b8; line-height:1.5;">
+                Universidade Federal de São Carlos<br />
+                Este é um e-mail automático, por favor não responda.
+              </p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
+          `.trim(),
         }),
       },
     );
@@ -367,6 +275,19 @@ export class AuthService {
   }
 
   async register(registerDto: RegisterDto) {
+    const allowedPublicTypes = [
+      UserType.STUDENT,
+      UserType.TEACHER,
+      UserType.STAFF,
+      UserType.OUTSOURCED_WORKER,
+    ];
+
+    if (!allowedPublicTypes.includes(registerDto.userType)) {
+      throw new BadRequestException(
+        'Tipo de usuário não permitido para cadastro público.',
+      );
+    }
+
     const existingUser = await this.usersService.findByEmail(
       registerDto.email,
     );
@@ -377,8 +298,11 @@ export class AuthService {
 
     const passwordHash = await bcrypt.hash(registerDto.password, 10);
 
+    const { birthDate, ...restDto } = registerDto;
+
     const user = await this.usersService.createWithPassword({
-      ...registerDto,
+      ...restDto,
+      birthDate: birthDate ? new Date(birthDate) : null,
       passwordHash,
       status: UserStatus.PENDING,
     });
@@ -392,7 +316,9 @@ export class AuthService {
   }
 
   async login(loginDto: LoginDto) {
-    const user = await this.usersService.findByEmail(loginDto.email);
+    const user = this.usersService.findByEmailWithPassword
+      ? await this.usersService.findByEmailWithPassword(loginDto.email)
+      : await this.usersService.findByEmail(loginDto.email);
 
     if (!user || !user.passwordHash) {
       throw new UnauthorizedException('E-mail ou senha inválidos.');

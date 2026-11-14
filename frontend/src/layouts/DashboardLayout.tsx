@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { NavLink, useNavigate } from 'react-router-dom';
 import { socket } from '../realtime/socket';
@@ -35,7 +35,50 @@ interface MenuItem {
   alertCount?: number;
 }
 
+interface AlertCounts {
+  pendingLoanRequests: number;
+  pendingUsers: number;
+  pendingRenewals: number;
+}
+
 let adminAudioUnlocked = false;
+let cachedAlerts: AlertCounts | null = null;
+let cachedAlertsUpdatedAt = 0;
+let inFlightAlertsPromise: Promise<AlertCounts> | null = null;
+const ALERTS_NAV_CACHE_MS = 15000;
+
+async function fetchConsolidatedAlerts(force = false): Promise<AlertCounts> {
+  const now = Date.now();
+  if (
+    !force &&
+    cachedAlerts &&
+    now - cachedAlertsUpdatedAt < ALERTS_NAV_CACHE_MS
+  ) {
+    return cachedAlerts;
+  }
+
+  if (inFlightAlertsPromise) {
+    return inFlightAlertsPromise;
+  }
+
+  inFlightAlertsPromise = api
+    .get<AlertCounts>('/dashboard/alerts')
+    .then((response) => {
+      const next: AlertCounts = {
+        pendingLoanRequests: Number(response.data?.pendingLoanRequests || 0),
+        pendingUsers: Number(response.data?.pendingUsers || 0),
+        pendingRenewals: Number(response.data?.pendingRenewals || 0),
+      };
+      cachedAlerts = next;
+      cachedAlertsUpdatedAt = Date.now();
+      return next;
+    })
+    .finally(() => {
+      inFlightAlertsPromise = null;
+    });
+
+  return inFlightAlertsPromise;
+}
 
 function unlockAdminAudio() {
   if (adminAudioUnlocked) return;
@@ -106,42 +149,49 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
   const navigate = useNavigate();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
-  const [pendingUsersCount, setPendingUsersCount] = useState(0);
-  const [pendingRenewalsCount, setPendingRenewalsCount] = useState(0);
+  const [pendingRequestsCount, setPendingRequestsCount] = useState(
+    cachedAlerts?.pendingLoanRequests ?? 0,
+  );
+  const [pendingUsersCount, setPendingUsersCount] = useState(
+    cachedAlerts?.pendingUsers ?? 0,
+  );
+  const [pendingRenewalsCount, setPendingRenewalsCount] = useState(
+    cachedAlerts?.pendingRenewals ?? 0,
+  );
+
+  const debounceTimerRef = useRef<number | null>(null);
 
   function handleLogout() {
+    cachedAlerts = null;
+    cachedAlertsUpdatedAt = 0;
     logout();
     navigate('/');
   }
 
-  async function loadAlerts() {
+  async function loadAlerts(force = false) {
     try {
-      const [requestsResponse, usersResponse, renewalsResponse] =
-        await Promise.all([
-          api.get('/loan-requests/pending'),
-          api.get('/users'),
-          api.get('/loans/renewals/pending'),
-        ]);
-
-      setPendingRequestsCount(requestsResponse.data.length);
-      setPendingRenewalsCount(renewalsResponse.data.length);
-
-      const pendingUsers = usersResponse.data.filter(
-        (currentUser: { status: string }) =>
-          currentUser.status === 'pending',
-      );
-
-      setPendingUsersCount(pendingUsers.length);
+      const data = await fetchConsolidatedAlerts(force);
+      setPendingRequestsCount(data.pendingLoanRequests);
+      setPendingUsersCount(data.pendingUsers);
+      setPendingRenewalsCount(data.pendingRenewals);
     } catch {
-      setPendingRequestsCount(0);
-      setPendingUsersCount(0);
-      setPendingRenewalsCount(0);
+      if (!cachedAlerts) {
+        setPendingRequestsCount(0);
+        setPendingUsersCount(0);
+        setPendingRenewalsCount(0);
+      }
     }
   }
 
   function handleRealtimeAlert() {
-    loadAlerts();
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+    }
+
+    debounceTimerRef.current = window.setTimeout(() => {
+      debounceTimerRef.current = null;
+      loadAlerts(true);
+    }, 200);
   }
 
   function handleAdminNotificationSound() {
@@ -159,7 +209,7 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
   }, []);
 
   useEffect(() => {
-    loadAlerts();
+    loadAlerts(false);
 
     socket.connect();
 
@@ -174,6 +224,7 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
     socket.on('dashboard.updated', handleRealtimeAlert);
     socket.on('users.updated', handleRealtimeAlert);
     socket.on('loan-requests.updated', handleRealtimeAlert);
+    socket.on('loan-renewals.updated', handleRealtimeAlert);
 
     socket.on(
       'admin.notification.sound',
@@ -181,14 +232,19 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
     );
 
     const interval = window.setInterval(() => {
-      loadAlerts();
+      loadAlerts(true);
     }, 30000);
 
     return () => {
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+      }
+
       socket.off('notifications.updated', handleRealtimeAlert);
       socket.off('dashboard.updated', handleRealtimeAlert);
       socket.off('users.updated', handleRealtimeAlert);
       socket.off('loan-requests.updated', handleRealtimeAlert);
+      socket.off('loan-renewals.updated', handleRealtimeAlert);
 
       socket.off(
         'admin.notification.sound',

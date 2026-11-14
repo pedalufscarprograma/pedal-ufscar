@@ -9,6 +9,7 @@ import {
   Bike,
   ClipboardList,
   Download,
+  Printer,
   RefreshCw,
   RotateCcw,
   Search,
@@ -20,6 +21,8 @@ import {
 
 import { api } from '../api/api';
 import { DashboardLayout } from '../layouts/DashboardLayout';
+import { socket } from '../realtime/socket';
+import { getThumbnailUrl } from '../utils/cloudinaryImage';
 import { exportToCsv } from '../utils/exportCsv';
 
 
@@ -29,6 +32,12 @@ interface User {
   email: string;
   status: string;
   photoUrl: string | null;
+  ufscarNumber?: string | null;
+  userType?: string | null;
+  courseOrDepartment?: string | null;
+  cpf?: string | null;
+  rg?: string | null;
+  phone?: string | null;
 }
 
 interface Equipment {
@@ -47,6 +56,8 @@ interface Loan {
   equipment: Equipment;
   helmet: Equipment | null;
   lock: Equipment | null;
+  deliveredBy?: User | null;
+  returnedBy?: User | null;
 
   loanDate: string;
   expectedReturnDate: string;
@@ -94,6 +105,8 @@ export default function LoansPage() {
 
   const [userId, setUserId] = useState('');
   const [equipmentId, setEquipmentId] = useState('');
+  const [helmetId, setHelmetId] = useState('');
+  const [lockId, setLockId] = useState('');
   const [expectedReturnDate, setExpectedReturnDate] = useState('');
   const [purpose, setPurpose] = useState('');
   const [notes, setNotes] = useState('');
@@ -102,11 +115,18 @@ export default function LoansPage() {
     useState<SelectedLoanAction | null>(null);
 
   const [selectedTermLoan, setSelectedTermLoan] = useState<Loan | null>(null);
+  const [loadingTerm, setLoadingTerm] = useState(false);
   const [returnNotes, setReturnNotes] = useState(defaultReturnMessage);
+  const realtimeTimerRef = useRef<number | null>(null);
 
   const approvedUsers = useMemo(
     () => users.filter((user) => user.status === 'approved'),
     [users],
+  );
+
+  const selectedUser = useMemo(
+    () => approvedUsers.find((user) => user.id === userId) || null,
+    [approvedUsers, userId],
   );
 
   const availableBikes = useMemo(
@@ -114,6 +134,24 @@ export default function LoansPage() {
       equipments.filter(
         (equipment) =>
           equipment.type === 'bike' && equipment.status === 'available',
+      ),
+    [equipments],
+  );
+
+  const availableHelmets = useMemo(
+    () =>
+      equipments.filter(
+        (equipment) =>
+          equipment.type === 'helmet' && equipment.status === 'available',
+      ),
+    [equipments],
+  );
+
+  const availableLocks = useMemo(
+    () =>
+      equipments.filter(
+        (equipment) =>
+          equipment.type === 'lock' && equipment.status === 'available',
       ),
     [equipments],
   );
@@ -152,21 +190,18 @@ export default function LoansPage() {
 
   async function loadSettings() {
     try {
-      const [
-        returnMessageResponse,
-        maxLoanHoursResponse,
-        responsibilityTermResponse,
-      ] = await Promise.all([
-        api.get('/settings/default_return_message'),
-        api.get('/settings/max_loan_hours'),
-        api.get('/settings/responsibility_term'),
-      ]);
+      const response = await api.get<Array<{ key: string; value: string }>>(
+        '/settings',
+      );
+      const settingsMap = new Map(
+        (response.data || []).map((item) => [item.key, item.value]),
+      );
 
       const returnMessage =
-        returnMessageResponse.data?.value ||
+        settingsMap.get('default_return_message') ||
         'Bicicleta devolvida em bom estado.';
 
-      const hours = Number(maxLoanHoursResponse.data?.value || 24);
+      const hours = Number(settingsMap.get('max_loan_hours') || 24);
 
       setDefaultReturnMessage(returnMessage);
       setReturnNotes(returnMessage);
@@ -174,7 +209,7 @@ export default function LoansPage() {
       setMaxLoanHours(hours);
       setExpectedReturnDate(getDefaultExpectedReturnDate(hours));
 
-      setResponsibilityTerm(responsibilityTermResponse.data?.value || '');
+      setResponsibilityTerm(settingsMap.get('responsibility_term') || '');
     } catch {
       setDefaultReturnMessage('Bicicleta devolvida em bom estado.');
       setReturnNotes('Bicicleta devolvida em bom estado.');
@@ -222,6 +257,28 @@ export default function LoansPage() {
       return;
     }
 
+    if (!helmetId) {
+      toast.warning(
+        'É obrigatório selecionar um capacete disponível para a retirada.',
+      );
+      return;
+    }
+
+    if (!lockId) {
+      toast.warning(
+        'É obrigatório selecionar uma trava disponível para a retirada.',
+      );
+      return;
+    }
+
+    const trimmedPurpose = purpose.trim();
+    if (!trimmedPurpose) {
+      toast.warning(
+        'A finalidade do empréstimo é obrigatória. Informe por que o usuário precisa da bicicleta.',
+      );
+      return;
+    }
+
     if (!acceptedResponsibilityTerm) {
       toast.warning('É necessário confirmar o termo de responsabilidade.');
       return;
@@ -240,8 +297,10 @@ export default function LoansPage() {
       await api.post('/loans', {
         userId,
         equipmentId,
+        helmetId,
+        lockId,
         expectedReturnDate: new Date(expectedReturnDate).toISOString(),
-        purpose,
+        purpose: trimmedPurpose,
         notes,
         responsibilityTermAccepted: acceptedResponsibilityTerm,
         responsibilityTermText: responsibilityTerm,
@@ -250,6 +309,8 @@ export default function LoansPage() {
 
       setUserId('');
       setEquipmentId('');
+      setHelmetId('');
+      setLockId('');
       setExpectedReturnDate(getDefaultExpectedReturnDate(maxLoanHours));
       setPurpose('');
       setNotes('');
@@ -290,12 +351,103 @@ export default function LoansPage() {
     setReturnNotes(defaultReturnMessage);
   }
 
-  function openTermModal(loan: Loan) {
+  async function openTermModal(loan: Loan) {
     setSelectedTermLoan(loan);
+
+    if (loan.signatureImage && loan.responsibilityTermText) {
+      return;
+    }
+
+    try {
+      setLoadingTerm(true);
+      const response = await api.get<Loan>(`/loans/${loan.id}`);
+      const fullLoan = response.data;
+      setSelectedTermLoan(fullLoan);
+      setLoans((prev) =>
+        prev.map((item) => (item.id === fullLoan.id ? fullLoan : item)),
+      );
+    } catch (error: any) {
+      toast.error(
+        error?.response?.data?.message ||
+          'Erro ao carregar o termo de responsabilidade assinado.',
+      );
+    } finally {
+      setLoadingTerm(false);
+    }
   }
 
   function closeTermModal() {
     setSelectedTermLoan(null);
+    setLoadingTerm(false);
+  }
+
+  function handlePrintTerm() {
+    if (!selectedTermLoan) return;
+
+    const printWindow = window.open('', '_blank', 'width=850,height=900');
+    if (!printWindow) {
+      window.print();
+      return;
+    }
+
+    const acceptedDate = selectedTermLoan.responsibilityTermAcceptedAt
+      ? formatDate(selectedTermLoan.responsibilityTermAcceptedAt)
+      : 'Não informado';
+
+    const accessoriesHtml = [
+      selectedTermLoan.helmet
+        ? `<p><strong>Capacete:</strong> ${selectedTermLoan.helmet.code} — ${selectedTermLoan.helmet.name}</p>`
+        : '',
+      selectedTermLoan.lock
+        ? `<p><strong>Trava:</strong> ${selectedTermLoan.lock.code} — ${selectedTermLoan.lock.name}</p>`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('');
+
+    printWindow.document.write(`
+      <!DOCTYPE html>
+      <html lang="pt-BR">
+        <head>
+          <meta charset="UTF-8" />
+          <title>Termo de Responsabilidade - PEDAL-UFSCar</title>
+          <style>
+            body { font-family: Arial, sans-serif; color: #0f172a; padding: 32px; line-height: 1.5; }
+            h1 { font-size: 20px; margin-bottom: 4px; }
+            .subtitle { color: #475569; font-size: 13px; margin-bottom: 24px; }
+            .box { border: 1px solid #cbd5e1; border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+            .term-text { white-space: pre-line; font-size: 14px; }
+            .signature-img { max-height: 180px; border: 1px solid #e2e8f0; border-radius: 8px; margin-top: 8px; }
+          </style>
+        </head>
+        <body>
+          <h1>Termo de Responsabilidade — PEDAL-UFSCar</h1>
+          <div class="subtitle">Universidade Federal de São Carlos</div>
+          <div class="box">
+            <p><strong>Usuário:</strong> ${selectedTermLoan.user?.fullName || ''} (${selectedTermLoan.user?.email || ''})</p>
+            <p><strong>Bicicleta:</strong> ${selectedTermLoan.equipment?.code || ''} — ${selectedTermLoan.equipment?.name || ''}</p>
+            ${accessoriesHtml}
+            <p><strong>Data de aceite:</strong> ${acceptedDate}</p>
+          </div>
+          <div class="box">
+            <strong>Texto do termo:</strong>
+            <div class="term-text">${selectedTermLoan.responsibilityTermText || 'Termo não registrado.'}</div>
+          </div>
+          <div class="box">
+            <strong>Assinatura digital:</strong><br/>
+            ${
+              selectedTermLoan.signatureImage
+                ? `<img class="signature-img" src="${selectedTermLoan.signatureImage}" alt="Assinatura digital" />`
+                : '<p>Nenhuma assinatura registrada.</p>'
+            }
+          </div>
+          <script>
+            window.onload = function() { window.print(); };
+          </script>
+        </body>
+      </html>
+    `);
+    printWindow.document.close();
   }
 
   async function handleConfirmLoanAction() {
@@ -359,6 +511,28 @@ export default function LoansPage() {
   useEffect(() => {
     loadSettings();
     loadData();
+
+    function handleRealtimeUpdate() {
+      if (realtimeTimerRef.current !== null) {
+        window.clearTimeout(realtimeTimerRef.current);
+      }
+
+      realtimeTimerRef.current = window.setTimeout(() => {
+        realtimeTimerRef.current = null;
+        loadData();
+      }, 200);
+    }
+
+    socket.on('dashboard.updated', handleRealtimeUpdate);
+    socket.on('loan-renewals.updated', handleRealtimeUpdate);
+
+    return () => {
+      if (realtimeTimerRef.current !== null) {
+        window.clearTimeout(realtimeTimerRef.current);
+      }
+      socket.off('dashboard.updated', handleRealtimeUpdate);
+      socket.off('loan-renewals.updated', handleRealtimeUpdate);
+    };
   }, []);
 
   return (
@@ -422,7 +596,7 @@ export default function LoansPage() {
           <div className="grid gap-5 lg:grid-cols-3">
             <label className="flex flex-col gap-2">
               <span className="text-sm font-bold text-slate-700">
-                Usuário aprovado
+                Usuário aprovado *
               </span>
 
               <select
@@ -443,7 +617,7 @@ export default function LoansPage() {
 
             <label className="flex flex-col gap-2">
               <span className="text-sm font-bold text-slate-700">
-                Bicicleta disponível
+                Bicicleta disponível *
               </span>
 
               <select
@@ -452,7 +626,7 @@ export default function LoansPage() {
                 required
                 className="h-12 rounded-xl border border-slate-200 bg-white px-4 text-sm outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
               >
-                <option value="">Selecione</option>
+                <option value="">Selecione uma bicicleta disponível *</option>
 
                 {availableBikes.map((bike) => (
                   <option key={bike.id} value={bike.id}>
@@ -464,7 +638,7 @@ export default function LoansPage() {
 
             <label className="flex flex-col gap-2">
               <span className="text-sm font-bold text-slate-700">
-                Previsão de devolução
+                Previsão de devolução *
               </span>
 
               <input
@@ -478,19 +652,181 @@ export default function LoansPage() {
           </div>
 
           <div className="mt-5 grid gap-5 lg:grid-cols-2">
-            <input
-              value={purpose}
-              onChange={(e) => setPurpose(e.target.value)}
-              placeholder="Finalidade de uso"
-              className="h-12 rounded-xl border border-slate-200 px-4 text-sm outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
-            />
+            <label className="flex flex-col gap-2">
+              <span className="text-sm font-bold text-slate-700">
+                Capacete disponível (obrigatório) *
+              </span>
 
-            <input
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Observações do empréstimo"
-              className="h-12 rounded-xl border border-slate-200 px-4 text-sm outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
-            />
+              <select
+                value={helmetId}
+                onChange={(e) => setHelmetId(e.target.value)}
+                required
+                className="h-12 rounded-xl border border-slate-200 bg-white px-4 text-sm outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
+              >
+                <option value="">Selecione um capacete disponível *</option>
+
+                {availableHelmets.map((helmet) => (
+                  <option key={helmet.id} value={helmet.id}>
+                    {helmet.code} — {helmet.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="flex flex-col gap-2">
+              <span className="text-sm font-bold text-slate-700">
+                Trava disponível (obrigatória) *
+              </span>
+
+              <select
+                value={lockId}
+                onChange={(e) => setLockId(e.target.value)}
+                required
+                className="h-12 rounded-xl border border-slate-200 bg-white px-4 text-sm outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
+              >
+                <option value="">Selecione uma trava disponível *</option>
+
+                {availableLocks.map((lock) => (
+                  <option key={lock.id} value={lock.id}>
+                    {lock.code} — {lock.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          {selectedUser && (
+            <div className="mt-5 rounded-2xl border border-slate-200 bg-slate-50 p-5">
+              <h3 className="mb-4 text-sm font-black uppercase tracking-wide text-slate-700">
+                Identificação visual do usuário para conferência presencial
+              </h3>
+
+              {!selectedUser.photoUrl && (
+                <div className="mb-4 flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-900">
+                  <AlertTriangle size={22} className="mt-0.5 shrink-0 text-amber-700" />
+                  <div>
+                    <p className="text-sm font-black">
+                      Atenção: Usuário sem fotografia de perfil cadastrada
+                    </p>
+                    <p className="mt-1 text-xs font-semibold leading-relaxed text-amber-800">
+                      Solicite e confira obrigatoriamente um documento oficial com foto (RG, CIN, CNH ou CRNM) antes de entregar a bicicleta.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
+                <div className="flex flex-col items-center gap-2 shrink-0">
+                  {selectedUser.photoUrl ? (
+                    <div>
+                      <img
+                        src={selectedUser.photoUrl}
+                        alt={selectedUser.fullName}
+                        onClick={() => setSelectedImage(selectedUser.photoUrl)}
+                        className="h-24 w-24 cursor-pointer rounded-2xl object-cover ring-4 ring-white shadow-md transition hover:scale-105"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setSelectedImage(selectedUser.photoUrl)}
+                        className="mt-2 w-full rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-slate-800"
+                      >
+                        Ampliar foto
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex h-24 w-24 flex-col items-center justify-center rounded-2xl border-2 border-dashed border-amber-300 bg-amber-100/60 text-amber-700">
+                      <UserIcon size={32} />
+                      <span className="mt-1 text-[11px] font-bold">
+                        Sem foto
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid flex-1 gap-3 sm:grid-cols-3">
+                  <div>
+                    <p className="text-xs font-bold uppercase text-slate-400">
+                      Nome completo
+                    </p>
+                    <p className="font-black text-slate-900">
+                      {selectedUser.fullName}
+                    </p>
+                  </div>
+
+                  <div>
+                    <p className="text-xs font-bold uppercase text-slate-400">
+                      RA / Matrícula
+                    </p>
+                    <p className="font-bold text-slate-900">
+                      {selectedUser.ufscarNumber || 'Não aplicável / Não informado'}
+                    </p>
+                  </div>
+
+                  <div>
+                    <p className="text-xs font-bold uppercase text-slate-400">
+                      Vínculo com a UFSCar
+                    </p>
+                    <p className="font-bold text-slate-900">
+                      {translateUserType(selectedUser.userType)}
+                    </p>
+                  </div>
+
+                  <div>
+                    <p className="text-xs font-bold uppercase text-slate-400">
+                      Curso ou Departamento
+                    </p>
+                    <p className="font-bold text-slate-900">
+                      {selectedUser.courseOrDepartment || 'Não informado'}
+                    </p>
+                  </div>
+
+                  <div>
+                    <p className="text-xs font-bold uppercase text-slate-400">
+                      CPF / RG
+                    </p>
+                    <p className="text-sm font-semibold text-slate-700">
+                      CPF: {selectedUser.cpf || '—'} · RG: {selectedUser.rg || '—'}
+                    </p>
+                  </div>
+
+                  <div>
+                    <p className="text-xs font-bold uppercase text-slate-400">
+                      Contato
+                    </p>
+                    <p className="text-sm font-semibold text-slate-700">
+                      {selectedUser.phone || selectedUser.email}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="mt-5 grid gap-5 lg:grid-cols-2">
+            <label className="flex flex-col gap-2">
+              <span className="text-sm font-bold text-slate-700">
+                Finalidade do empréstimo (obrigatória) *
+              </span>
+              <input
+                value={purpose}
+                onChange={(e) => setPurpose(e.target.value)}
+                required
+                placeholder="Informe por que o solicitante precisa da bicicleta..."
+                className="h-12 rounded-xl border border-slate-200 px-4 text-sm outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
+              />
+            </label>
+
+            <label className="flex flex-col gap-2">
+              <span className="text-sm font-bold text-slate-700">
+                Observações do empréstimo (opcional)
+              </span>
+              <input
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Observações do empréstimo"
+                className="h-12 rounded-xl border border-slate-200 px-4 text-sm outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
+              />
+            </label>
           </div>
 
           {responsibilityTerm && (
@@ -643,8 +979,10 @@ export default function LoansPage() {
                         <div className="flex items-center gap-3">
                           {loan.user?.photoUrl ? (
                             <img
-                              src={loan.user.photoUrl}
+                              src={getThumbnailUrl(loan.user.photoUrl, 96, 96)}
                               alt={loan.user.fullName}
+                              loading="lazy"
+                              decoding="async"
                               className="h-12 w-12 rounded-2xl object-cover"
                             />
                           ) : (
@@ -670,8 +1008,14 @@ export default function LoansPage() {
                           {loan.equipment?.photoUrl ? (
                             
                             <img
-                              src={loan.equipment.photoUrl}
+                              src={getThumbnailUrl(
+                                loan.equipment.photoUrl,
+                                192,
+                                160,
+                              )}
                               alt={loan.equipment.name}
+                              loading="lazy"
+                              decoding="async"
                               onClick={() =>
                                 setSelectedImage(loan.equipment.photoUrl)
                               }
@@ -700,8 +1044,14 @@ export default function LoansPage() {
 
                                   {loan.helmet.photoUrl ? (
                                     <img
-                                      src={loan.helmet.photoUrl}
+                                      src={getThumbnailUrl(
+                                        loan.helmet.photoUrl,
+                                        80,
+                                        80,
+                                      )}
                                       alt={loan.helmet.name}
+                                      loading="lazy"
+                                      decoding="async"
                                       className="h-10 w-10 rounded-lg object-cover border"
                                     />
                                   ) : (
@@ -728,8 +1078,14 @@ export default function LoansPage() {
 
                                   {loan.lock.photoUrl ? (
                                     <img
-                                      src={loan.lock.photoUrl}
+                                      src={getThumbnailUrl(
+                                        loan.lock.photoUrl,
+                                        80,
+                                        80,
+                                      )}
                                       alt={loan.lock.name}
+                                      loading="lazy"
+                                      decoding="async"
                                       className="h-10 w-10 rounded-lg object-cover border"
                                     />
                                   ) : (
@@ -827,7 +1183,7 @@ export default function LoansPage() {
         {selectedTermLoan && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
             <div className="max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl">
-              <div className="mb-5 flex items-start justify-between">
+              <div className="mb-5 flex items-start justify-between gap-3">
                 <div>
                   <h2 className="text-2xl font-black text-slate-900">
                     Termo de responsabilidade
@@ -838,12 +1194,24 @@ export default function LoansPage() {
                   </p>
                 </div>
 
-                <button
-                  onClick={closeTermModal}
-                  className="rounded-xl p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
-                >
-                  <X size={22} />
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handlePrintTerm}
+                    disabled={loadingTerm}
+                    className="flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white transition hover:bg-slate-800 disabled:opacity-60"
+                  >
+                    <Printer size={16} />
+                    Imprimir termo
+                  </button>
+
+                  <button
+                    onClick={closeTermModal}
+                    className="rounded-xl p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                  >
+                    <X size={22} />
+                  </button>
+                </div>
               </div>
 
               <div className="mb-5 rounded-2xl bg-slate-50 p-5">
@@ -952,6 +1320,28 @@ export default function LoansPage() {
                     </p>
                   </div>
 
+                  {selectedTermLoan.deliveredBy && (
+                    <div>
+                      <p className="text-sm text-slate-500">
+                        Entregue por (Operador)
+                      </p>
+                      <p className="font-bold text-slate-900">
+                        {selectedTermLoan.deliveredBy.fullName}
+                      </p>
+                    </div>
+                  )}
+
+                  {selectedTermLoan.returnedBy && (
+                    <div>
+                      <p className="text-sm text-slate-500">
+                        Recebido na devolução por
+                      </p>
+                      <p className="font-bold text-slate-900">
+                        {selectedTermLoan.returnedBy.fullName}
+                      </p>
+                    </div>
+                  )}
+
                 </div>
               </div>
 
@@ -960,10 +1350,16 @@ export default function LoansPage() {
                   Texto do termo
                 </h3>
 
-                <p className="mt-4 whitespace-pre-line text-sm leading-relaxed text-slate-700">
-                  {selectedTermLoan.responsibilityTermText ||
-                    'Termo não registrado.'}
-                </p>
+                {loadingTerm ? (
+                  <p className="mt-4 text-sm font-semibold text-slate-500">
+                    Carregando texto do termo...
+                  </p>
+                ) : (
+                  <p className="mt-4 whitespace-pre-line text-sm leading-relaxed text-slate-700">
+                    {selectedTermLoan.responsibilityTermText ||
+                      'Termo não registrado.'}
+                  </p>
+                )}
               </div>
 
               <div className="rounded-2xl border border-slate-200 p-5">
@@ -971,7 +1367,11 @@ export default function LoansPage() {
                   Assinatura digital
                 </h3>
 
-                {selectedTermLoan.signatureImage ? (
+                {loadingTerm ? (
+                  <p className="mt-3 text-sm font-semibold text-slate-500">
+                    Carregando assinatura digital...
+                  </p>
+                ) : selectedTermLoan.signatureImage ? (
                   <img
                     src={selectedTermLoan.signatureImage}
                     alt="Assinatura digital"
@@ -1197,6 +1597,17 @@ function getActionTitle(action: LoanAction) {
   };
 
   return map[action];
+}
+
+function translateUserType(userType?: string | null) {
+  const map: Record<string, string> = {
+    student: 'Estudante',
+    professor: 'Docente',
+    staff: 'Servidor Técnico-Administrativo (TA)',
+    external: 'Comunidade Externa / Visitante',
+  };
+
+  return (userType && map[userType]) || userType || 'Não informado';
 }
 
 function getActionDescription(action: LoanAction) {

@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 
 import { QRCodeCanvas } from 'qrcode.react';
 import { toast } from 'sonner';
 
 import {
+  AlertTriangle,
   Bike,
   Download,
   Edit,
@@ -20,6 +21,8 @@ import {
 
 import { api } from '../api/api';
 import { DashboardLayout } from '../layouts/DashboardLayout';
+import { socket } from '../realtime/socket';
+import { getThumbnailUrl } from '../utils/cloudinaryImage';
 import { exportToCsv } from '../utils/exportCsv';
 
 interface Equipment {
@@ -34,6 +37,12 @@ interface Equipment {
   notes: string | null;
 
   isPublished: boolean;
+}
+
+const BIKE_IDENTIFIER_REGEX = /^B-\d+$/;
+
+function isValidBikeCode(code: string): boolean {
+  return BIKE_IDENTIFIER_REGEX.test((code || '').trim());
 }
 
 export default function EquipmentsPage() {
@@ -71,6 +80,7 @@ export default function EquipmentsPage() {
   const [editDescription, setEditDescription] = useState('');
   const [editNotes, setEditNotes] = useState('');
   const [editStatus, setEditStatus] = useState('available');
+  const realtimeTimerRef = useRef<number | null>(null);
 
   async function loadEquipments() {
     try {
@@ -131,12 +141,12 @@ export default function EquipmentsPage() {
 
       const uploadedImage = await uploadEquipmentImage(file);
 
-        if (uploadedImage) {
-          setPhotoUrl(uploadedImage.photoUrl);
-          setPhotoPublicId(uploadedImage.photoPublicId);
+      if (uploadedImage) {
+        setPhotoUrl(uploadedImage.photoUrl);
+        setPhotoPublicId(uploadedImage.photoPublicId);
 
-          toast.success('Imagem carregada com sucesso!');
-        }
+        toast.success('Imagem carregada com sucesso!');
+      }
     } catch (error: any) {
       toast.error(
         error?.response?.data?.message ||
@@ -158,14 +168,14 @@ export default function EquipmentsPage() {
 
       const uploadedImage = await uploadEquipmentImage(file);
 
-        if (uploadedImage) {
-          setEditPhotoUrl(uploadedImage.photoUrl);
-          setEditPhotoPublicId(
-            uploadedImage.photoPublicId,
-          );
+      if (uploadedImage) {
+        setEditPhotoUrl(uploadedImage.photoUrl);
+        setEditPhotoPublicId(
+          uploadedImage.photoPublicId,
+        );
 
-          toast.success('Imagem carregada com sucesso!');
-        }
+        toast.success('Imagem carregada com sucesso!');
+      }
     } catch (error: any) {
       toast.error(
         error?.response?.data?.message ||
@@ -180,10 +190,19 @@ export default function EquipmentsPage() {
   async function handleCreateEquipment(event: FormEvent) {
     event.preventDefault();
 
+    const trimmedCode = code.trim();
+
+    if (type === 'bike' && !isValidBikeCode(trimmedCode)) {
+      toast.warning(
+        'Identificador inválido para bicicleta. Use o formato iniciado por "B-" seguido apenas por números (ex: B-01, B-13, B-125).',
+      );
+      return;
+    }
+
     try {
       await api.post('/equipments', {
         type,
-        code,
+        code: trimmedCode,
         name,
         photoUrl,
         photoPublicId,
@@ -241,12 +260,21 @@ export default function EquipmentsPage() {
 
     if (!editingEquipment) return;
 
+    const trimmedEditCode = editCode.trim();
+
+    if (editType === 'bike' && !isValidBikeCode(trimmedEditCode)) {
+      toast.warning(
+        'Identificador inválido para bicicleta. Use o formato iniciado por "B-" seguido apenas por números (ex: B-01, B-13, B-125).',
+      );
+      return;
+    }
+
     try {
       setSavingEdit(true);
 
       await api.patch(`/equipments/${editingEquipment.id}`, {
         type: editType,
-        code: editCode,
+        code: trimmedEditCode,
         name: editName,
         photoUrl: editPhotoUrl,
         photoPublicId: editPhotoPublicId,
@@ -308,6 +336,13 @@ export default function EquipmentsPage() {
       );
     }
   }
+
+  const incompatibleBikes = useMemo(() => {
+    return equipments.filter(
+      (equipment) =>
+        equipment.type === 'bike' && !isValidBikeCode(equipment.code),
+    );
+  }, [equipments]);
 
   const filteredEquipments = useMemo(() => {
     return equipments.filter((equipment) => {
@@ -377,6 +412,27 @@ export default function EquipmentsPage() {
 
   useEffect(() => {
     loadEquipments();
+
+    function handleRealtimeUpdate() {
+      if (realtimeTimerRef.current !== null) {
+        window.clearTimeout(realtimeTimerRef.current);
+      }
+      realtimeTimerRef.current = window.setTimeout(() => {
+        realtimeTimerRef.current = null;
+        loadEquipments();
+      }, 200);
+    }
+
+    socket.on('dashboard.updated', handleRealtimeUpdate);
+    socket.on('loan-requests.updated', handleRealtimeUpdate);
+
+    return () => {
+      if (realtimeTimerRef.current !== null) {
+        window.clearTimeout(realtimeTimerRef.current);
+      }
+      socket.off('dashboard.updated', handleRealtimeUpdate);
+      socket.off('loan-requests.updated', handleRealtimeUpdate);
+    };
   }, []);
 
   return (
@@ -418,6 +474,27 @@ export default function EquipmentsPage() {
           </div>
         </div>
 
+        {incompatibleBikes.length > 0 && (
+          <div className="mb-6 flex items-start gap-3 rounded-3xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900 shadow-sm">
+            <AlertTriangle
+              size={20}
+              className="mt-0.5 shrink-0 text-amber-600"
+            />
+            <div>
+              <p className="font-black">
+                Bicicletas com identificador fora do padrão &quot;B-&quot; detectadas ({incompatibleBikes.length}):
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-amber-800">
+                Os seguintes registros antigos foram preservados no banco de dados sem modificação automática:{' '}
+                <strong>
+                  {incompatibleBikes.map((b) => b.code).join(', ')}
+                </strong>
+                . Quando desejar padronizá-los, utilize o botão &quot;Editar&quot; informando um código iniciado por <strong>B-</strong> (ex: B-01, B-13).
+              </p>
+            </div>
+          </div>
+        )}
+
         <form
           onSubmit={handleCreateEquipment}
           className="mb-8 rounded-3xl bg-white p-6 shadow-lg shadow-slate-200/60"
@@ -450,16 +527,21 @@ export default function EquipmentsPage() {
 
             <label className="flex flex-col gap-2">
               <span className="text-sm font-bold text-slate-700">
-                Código
+                Código {type === 'bike' ? '(Padrão B-01, B-13...)' : ''}
               </span>
 
               <input
                 value={code}
                 onChange={(e) => setCode(e.target.value)}
-                placeholder="Ex: BIKE-001"
+                placeholder={type === 'bike' ? 'Ex: B-01' : 'Ex: CAP-01'}
                 required
                 className="h-12 rounded-xl border border-slate-200 px-4 text-sm outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
               />
+              {type === 'bike' && (
+                <span className="text-xs font-semibold text-slate-500">
+                  Obrigatório iniciar por <strong>B-</strong> seguido de números (ex: B-01, B-60, B-125).
+                </span>
+              )}
             </label>
 
             <label className="flex flex-col gap-2">
@@ -670,8 +752,14 @@ export default function EquipmentsPage() {
                             }
                           >
                             <img
-                              src={equipment.photoUrl}
+                              src={getThumbnailUrl(
+                                equipment.photoUrl,
+                                160,
+                                112,
+                              )}
                               alt={equipment.name}
+                              loading="lazy"
+                              decoding="async"
                               className="h-14 w-20 rounded-xl object-cover transition hover:scale-105"
                             />
                           </button>
@@ -683,9 +771,17 @@ export default function EquipmentsPage() {
                       </td>
 
                       <td className="px-6 py-5">
-                        <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-black text-slate-700">
-                          {equipment.code}
-                        </span>
+                        <div className="flex flex-col items-start gap-1">
+                          <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-black text-slate-700">
+                            {equipment.code}
+                          </span>
+                          {equipment.type === 'bike' &&
+                            !isValidBikeCode(equipment.code) && (
+                              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                                Fora do padrão B-
+                              </span>
+                            )}
+                        </div>
                       </td>
 
                       <td className="px-6 py-5 font-bold text-slate-900">
@@ -839,15 +935,21 @@ export default function EquipmentsPage() {
 
                 <label className="flex flex-col gap-2">
                   <span className="text-sm font-bold text-slate-700">
-                    Código
+                    Código {editType === 'bike' ? '(Padrão B-01, B-13...)' : ''}
                   </span>
 
                   <input
                     value={editCode}
                     onChange={(e) => setEditCode(e.target.value)}
+                    placeholder={editType === 'bike' ? 'Ex: B-01' : 'Ex: CAP-01'}
                     required
                     className="h-12 rounded-xl border border-slate-200 px-4 text-sm outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
                   />
+                  {editType === 'bike' && (
+                    <span className="text-xs font-semibold text-slate-500">
+                      Obrigatório iniciar por <strong>B-</strong> seguido de números (ex: B-01, B-60, B-125).
+                    </span>
+                  )}
                 </label>
 
                 <label className="flex flex-col gap-2">

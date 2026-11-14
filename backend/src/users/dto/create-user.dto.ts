@@ -1,4 +1,5 @@
 import {
+  IsBoolean,
   IsEmail,
   IsEnum,
   IsOptional,
@@ -43,10 +44,13 @@ export class CreateUserDto {
   @IsString()
   address!: string;
 
+  @IsOptional()
+  @IsBoolean()
+  residenceProofInOwnName?: boolean;
+
   @IsString()
   racialIdentity!: string;
 
-  // NOVO CAMPO
   @IsOptional()
   @IsString()
   indigenousPeople?: string;
@@ -57,8 +61,9 @@ export class CreateUserDto {
   @IsString()
   socialClass!: string;
 
+  @IsOptional()
   @IsString()
-  photoUrl!: string;
+  photoUrl?: string;
 
   @IsOptional()
   @IsString()

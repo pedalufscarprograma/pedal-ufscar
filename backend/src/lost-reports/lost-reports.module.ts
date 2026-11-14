@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
+import { AuditLogsModule } from '../audit-logs/audit-logs.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { RealtimeModule } from '../realtime/realtime.module';
 
@@ -21,6 +22,7 @@ import { LostReportsService } from './lost-reports.service';
       Equipment,
     ]),
 
+    AuditLogsModule,
     NotificationsModule,
     RealtimeModule,
   ],

@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   Patch,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 
@@ -46,7 +47,8 @@ export class OperatingHoursController {
         closeTime?: string | null;
       }[];
     },
+    @Req() req: any,
   ) {
-    return this.operatingHoursService.updateAll(dto);
+    return this.operatingHoursService.updateAll(dto, req?.user);
   }
 }

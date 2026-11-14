@@ -3,23 +3,30 @@ import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
 import {
+  AlertTriangle,
   Ban,
   Bike,
   CheckCircle2,
   ClipboardCheck,
   ClipboardList,
+  Clock,
   Download,
+  Eye,
+  EyeOff,
   FileCheck2,
+  FileSignature,
   History,
   Pencil,
   Printer,
   RefreshCw,
   Search,
+  Settings,
   ShieldX,
   Trash2,
   UserPlus,
   Users,
   Wrench,
+  XCircle,
 } from 'lucide-react';
 
 import { api } from '../api/api';
@@ -34,7 +41,34 @@ interface AuditLog {
   entity: string;
   entityId: string | null;
   description: string;
+  result?: string | null;
   createdAt: string;
+}
+
+const AUTOMATIC_SYSTEM_ACTIONS = new Set([
+  'EXPIRE_LOAN_REQUEST',
+  'EXPIRE_LOAN',
+]);
+
+export function formatResponsibleName(log: Pick<AuditLog, 'userName' | 'userId' | 'action'>): string {
+  const trimmedName = log.userName?.trim();
+
+  if (trimmedName) {
+    return trimmedName;
+  }
+
+  if (AUTOMATIC_SYSTEM_ACTIONS.has(log.action)) {
+    return 'Sistema';
+  }
+
+  return 'Não identificado (registro anterior)';
+}
+
+export function isAutomaticSystemLog(log: Pick<AuditLog, 'userName' | 'userId' | 'action'>): boolean {
+  return (
+    log.userName?.trim() === 'Sistema' ||
+    (!log.userName && AUTOMATIC_SYSTEM_ACTIONS.has(log.action))
+  );
 }
 
 export default function AuditLogsPage() {
@@ -43,6 +77,7 @@ export default function AuditLogsPage() {
 
   const [search, setSearch] = useState('');
   const [actionFilter, setActionFilter] = useState('all');
+  const [entityFilter, setEntityFilter] = useState('all');
 
   async function loadLogs() {
     try {
@@ -69,13 +104,28 @@ export default function AuditLogsPage() {
     return uniqueActions.sort();
   }, [logs]);
 
+  const entityOptions = useMemo(() => {
+    const uniqueEntities = Array.from(
+      new Set(logs.map((log) => log.entity)),
+    );
+
+    return uniqueEntities.sort();
+  }, [logs]);
+
   const filteredLogs = useMemo(() => {
     return logs.filter((log) => {
+      const responsibleLabel = formatResponsibleName(log);
+
       const text = `
-        ${log.userName || ''}
+        ${responsibleLabel}
+        ${log.userId || ''}
         ${log.action || ''}
+        ${translateAction(log.action)}
         ${log.entity || ''}
+        ${translateEntity(log.entity)}
+        ${log.entityId || ''}
         ${log.description || ''}
+        ${log.result || 'SUCCESS'}
       `.toLowerCase();
 
       const matchesSearch = text.includes(search.toLowerCase());
@@ -83,16 +133,31 @@ export default function AuditLogsPage() {
       const matchesAction =
         actionFilter === 'all' || log.action === actionFilter;
 
-      return matchesSearch && matchesAction;
+      const matchesEntity =
+        entityFilter === 'all' || log.entity === entityFilter;
+
+      return matchesSearch && matchesAction && matchesEntity;
     });
-  }, [logs, search, actionFilter]);
+  }, [logs, search, actionFilter, entityFilter]);
 
   const stats = useMemo(() => {
     return {
       total: logs.length,
-      users: logs.filter((log) => log.entity === 'users').length,
-      loans: logs.filter((log) => log.entity === 'loans').length,
-      maintenance: logs.filter((log) => log.entity === 'maintenance').length,
+      users: logs.filter(
+        (log) =>
+          log.entity === 'users' || log.entity === 'user_documents',
+      ).length,
+      loans: logs.filter((log) =>
+        ['loans', 'loan_requests', 'loan_renewals'].includes(
+          log.entity,
+        ),
+      ).length,
+      maintenance: logs.filter(
+        (log) =>
+          log.entity === 'maintenance' ||
+          log.entity === 'equipments' ||
+          log.entity === 'lost_reports',
+      ).length,
     };
   }, [logs]);
 
@@ -101,10 +166,14 @@ export default function AuditLogsPage() {
       'historico-auditoria-pedal-ufscar.csv',
       filteredLogs.map((log) => ({
         Data: formatDate(log.createdAt),
-        Usuario: log.userName || 'Sistema',
+        Responsavel: formatResponsibleName(log),
+        Identificador_Usuario: log.userId || (isAutomaticSystemLog(log) ? 'AUTOMATICO' : 'N/A'),
         Acao: translateAction(log.action),
+        Codigo_Acao: log.action,
         Modulo: translateEntity(log.entity),
+        Identificador_Registro: log.entityId || 'N/A',
         Descricao: log.description,
+        Resultado: translateResult(log.result),
       })),
     );
   }
@@ -134,11 +203,11 @@ export default function AuditLogsPage() {
 
             <div>
               <h1 className="text-3xl font-black text-slate-900">
-                Histórico
+                Histórico de Auditoria
               </h1>
 
               <p className="mt-1 text-slate-500">
-                Acompanhe as principais ações realizadas no sistema.
+                Rastreabilidade completa de ações humanas e operações automáticas do sistema.
               </p>
             </div>
           </div>
@@ -179,28 +248,28 @@ export default function AuditLogsPage() {
           />
 
           <StatsCard
-            title="Ações de usuários"
+            title="Usuários e documentos"
             value={stats.users}
             icon={<Users size={24} />}
             color="bg-blue-600"
           />
 
           <StatsCard
-            title="Ações de empréstimos"
+            title="Empréstimos e solicitações"
             value={stats.loans}
             icon={<ClipboardList size={24} />}
             color="bg-indigo-600"
           />
 
           <StatsCard
-            title="Ações de manutenção"
+            title="Equipamentos e manutenção"
             value={stats.maintenance}
             icon={<Wrench size={24} />}
             color="bg-orange-500"
           />
         </div>
 
-        <div className="no-print mb-6 grid gap-4 rounded-3xl bg-white p-5 shadow-lg shadow-slate-200/60 lg:grid-cols-3">
+        <div className="no-print mb-6 grid gap-4 rounded-3xl bg-white p-5 shadow-lg shadow-slate-200/60 lg:grid-cols-4">
           <div className="relative lg:col-span-2">
             <Search
               size={18}
@@ -210,10 +279,24 @@ export default function AuditLogsPage() {
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar por ação, módulo ou descrição..."
+              placeholder="Buscar por responsável, ID, ação, módulo ou descrição..."
               className="h-12 w-full rounded-xl border border-slate-200 pl-11 pr-4 text-sm outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
             />
           </div>
+
+          <select
+            value={entityFilter}
+            onChange={(e) => setEntityFilter(e.target.value)}
+            className="h-12 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
+          >
+            <option value="all">Todos os módulos</option>
+
+            {entityOptions.map((entity) => (
+              <option key={entity} value={entity}>
+                {translateEntity(entity)}
+              </option>
+            ))}
+          </select>
 
           <select
             value={actionFilter}
@@ -245,15 +328,15 @@ export default function AuditLogsPage() {
                 <thead className="bg-slate-50">
                   <tr>
                     <th className="px-6 py-4 text-left text-xs font-black uppercase tracking-wide text-slate-500">
-                      Data
+                      Data e horário
                     </th>
 
                     <th className="px-6 py-4 text-left text-xs font-black uppercase tracking-wide text-slate-500">
-                      Usuário
+                      Responsável
                     </th>
 
                     <th className="px-6 py-4 text-left text-xs font-black uppercase tracking-wide text-slate-500">
-                      Ação
+                      Tipo de ação
                     </th>
 
                     <th className="px-6 py-4 text-left text-xs font-black uppercase tracking-wide text-slate-500">
@@ -261,38 +344,78 @@ export default function AuditLogsPage() {
                     </th>
 
                     <th className="px-6 py-4 text-left text-xs font-black uppercase tracking-wide text-slate-500">
-                      Descrição
+                      Descrição detalhada
+                    </th>
+
+                    <th className="px-6 py-4 text-left text-xs font-black uppercase tracking-wide text-slate-500">
+                      Resultado
                     </th>
                   </tr>
                 </thead>
 
                 <tbody className="divide-y divide-slate-100">
-                  {filteredLogs.map((log) => (
-                    <tr
-                      key={log.id}
-                      className="transition hover:bg-slate-50"
-                    >
-                      <td className="whitespace-nowrap px-6 py-5 text-sm text-slate-600">
-                        {formatDate(log.createdAt)}
-                      </td>
+                  {filteredLogs.map((log) => {
+                    const responsibleName = formatResponsibleName(log);
+                    const isSystem = isAutomaticSystemLog(log);
 
-                      <td className="px-6 py-5 text-sm font-semibold text-slate-700">
-                        {log.userName || 'Sistema'}
-                      </td>
+                    return (
+                      <tr
+                        key={log.id}
+                        className="transition hover:bg-slate-50"
+                      >
+                        <td className="whitespace-nowrap px-6 py-5 text-sm text-slate-600">
+                          {formatDate(log.createdAt)}
+                        </td>
 
-                      <td className="px-6 py-5">
-                        <ActionBadge action={log.action} />
-                      </td>
+                        <td className="px-6 py-5 text-sm">
+                          <div className="font-bold text-slate-800">
+                            {responsibleName}
+                          </div>
+                          {log.userId ? (
+                            <div
+                              className="mt-0.5 font-mono text-[11px] text-slate-400"
+                              title={`Identificador do usuário: ${log.userId}`}
+                            >
+                              ID: {log.userId}
+                            </div>
+                          ) : isSystem ? (
+                            <div className="mt-0.5 text-[11px] font-semibold text-amber-600">
+                              Rotina automática
+                            </div>
+                          ) : null}
+                        </td>
 
-                      <td className="px-6 py-5 text-sm text-slate-600">
-                        {translateEntity(log.entity)}
-                      </td>
+                        <td className="px-6 py-5">
+                          <ActionBadge action={log.action} />
+                        </td>
 
-                      <td className="px-6 py-5 text-sm text-slate-600">
-                        {log.description}
-                      </td>
-                    </tr>
-                  ))}
+                        <td className="whitespace-nowrap px-6 py-5 text-sm font-medium text-slate-700">
+                          <div>{translateEntity(log.entity)}</div>
+                          {log.entityId && (
+                            <div
+                              className="mt-0.5 font-mono text-[11px] text-slate-400"
+                              title={`Identificador do registro afetado: ${log.entityId}`}
+                            >
+                              Reg: {log.entityId.slice(0, 8)}…
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="px-6 py-5 text-sm text-slate-600">
+                          <div>{log.description}</div>
+                          {log.entityId && (
+                            <div className="mt-1 font-mono text-[11px] text-slate-400">
+                              ID do registro: {log.entityId}
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="whitespace-nowrap px-6 py-5">
+                          <ResultBadge result={log.result} />
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -337,7 +460,7 @@ function StatsCard({
   );
 }
 
-function translateAction(action: string) {
+export function translateAction(action: string) {
   const map: Record<string, string> = {
     CREATE_USER: 'Usuário criado',
     UPDATE_USER: 'Usuário atualizado',
@@ -347,16 +470,42 @@ function translateAction(action: string) {
     CANCEL_USER: 'Usuário cancelado',
     DELETE_USER: 'Usuário excluído',
 
-    ACCEPT_TERMS: 'Termos aceitos',
+    ACCEPT_TERMS: 'Termos gerais aceitos',
 
-    CREATE_EQUIPMENT: 'Equipamento criado',
+    CREATE_EQUIPMENT: 'Equipamento cadastrado',
     UPDATE_EQUIPMENT: 'Equipamento atualizado',
+    CHANGE_EQUIPMENT_STATUS: 'Status de equipamento alterado',
+    PUBLISH_EQUIPMENT: 'Bicicleta publicada',
+    UNPUBLISH_EQUIPMENT: 'Publicação cancelada',
+
+    CREATE_LOAN_REQUEST: 'Solicitação de empréstimo criada',
+    APPROVE_LOAN_REQUEST: 'Solicitação de empréstimo aprovada',
+    REJECT_LOAN_REQUEST: 'Solicitação de empréstimo rejeitada',
+    CANCEL_LOAN_REQUEST: 'Solicitação de empréstimo cancelada',
+    EXPIRE_LOAN_REQUEST: 'Solicitação expirada automaticamente',
+    CONVERT_LOAN_REQUEST: 'Retirada de bicicleta (empréstimo iniciado)',
 
     CREATE_LOAN: 'Empréstimo criado',
     RETURN_LOAN: 'Devolução registrada',
+    SIGN_LOAN_TERM: 'Termo de responsabilidade assinado',
+    MARK_LOAN_LOST: 'Empréstimo marcado como perdido',
+    MARK_LOAN_DAMAGED: 'Devolução com dano registrada',
+    EXPIRE_LOAN: 'Empréstimo em atraso (automático)',
 
-    CREATE_MAINTENANCE: 'Manutenção criada',
+    REQUEST_LOAN_RENEWAL: 'Renovação solicitada',
+    APPROVE_LOAN_RENEWAL: 'Renovação aprovada',
+    REJECT_LOAN_RENEWAL: 'Renovação rejeitada',
+
+    CREATE_MAINTENANCE: 'Manutenção iniciada',
+    UPDATE_MAINTENANCE: 'Manutenção atualizada',
     FINISH_MAINTENANCE: 'Manutenção finalizada',
+
+    CREATE_LOST_REPORT: 'Ocorrência de perda/furto registrada',
+    REVIEW_LOST_REPORT: 'Ocorrência analisada',
+    REJECT_LOST_REPORT: 'Ocorrência rejeitada',
+
+    UPDATE_SETTING: 'Configuração atualizada',
+    UPDATE_OPERATING_HOURS: 'Horários de funcionamento atualizados',
   };
 
   return map[action] || formatUnknownAction(action);
@@ -418,6 +567,42 @@ function getActionPresentation(action: string) {
       className: 'bg-violet-100 text-violet-700',
       icon: <Pencil size={14} />,
     },
+    CHANGE_EQUIPMENT_STATUS: {
+      className: 'bg-purple-100 text-purple-700',
+      icon: <RefreshCw size={14} />,
+    },
+    PUBLISH_EQUIPMENT: {
+      className: 'bg-emerald-100 text-emerald-700',
+      icon: <Eye size={14} />,
+    },
+    UNPUBLISH_EQUIPMENT: {
+      className: 'bg-slate-200 text-slate-700',
+      icon: <EyeOff size={14} />,
+    },
+    CREATE_LOAN_REQUEST: {
+      className: 'bg-blue-100 text-blue-700',
+      icon: <ClipboardList size={14} />,
+    },
+    APPROVE_LOAN_REQUEST: {
+      className: 'bg-green-100 text-green-700',
+      icon: <CheckCircle2 size={14} />,
+    },
+    REJECT_LOAN_REQUEST: {
+      className: 'bg-red-100 text-red-700',
+      icon: <XCircle size={14} />,
+    },
+    CANCEL_LOAN_REQUEST: {
+      className: 'bg-slate-200 text-slate-700',
+      icon: <Ban size={14} />,
+    },
+    EXPIRE_LOAN_REQUEST: {
+      className: 'bg-amber-100 text-amber-700',
+      icon: <Clock size={14} />,
+    },
+    CONVERT_LOAN_REQUEST: {
+      className: 'bg-sky-100 text-sky-700',
+      icon: <Bike size={14} />,
+    },
     CREATE_LOAN: {
       className: 'bg-sky-100 text-sky-700',
       icon: <ClipboardList size={14} />,
@@ -426,13 +611,65 @@ function getActionPresentation(action: string) {
       className: 'bg-teal-100 text-teal-700',
       icon: <ClipboardCheck size={14} />,
     },
+    SIGN_LOAN_TERM: {
+      className: 'bg-cyan-100 text-cyan-700',
+      icon: <FileSignature size={14} />,
+    },
+    MARK_LOAN_LOST: {
+      className: 'bg-rose-100 text-rose-700',
+      icon: <AlertTriangle size={14} />,
+    },
+    MARK_LOAN_DAMAGED: {
+      className: 'bg-orange-100 text-orange-700',
+      icon: <AlertTriangle size={14} />,
+    },
+    EXPIRE_LOAN: {
+      className: 'bg-amber-100 text-amber-700',
+      icon: <Clock size={14} />,
+    },
+    REQUEST_LOAN_RENEWAL: {
+      className: 'bg-indigo-100 text-indigo-700',
+      icon: <RefreshCw size={14} />,
+    },
+    APPROVE_LOAN_RENEWAL: {
+      className: 'bg-green-100 text-green-700',
+      icon: <CheckCircle2 size={14} />,
+    },
+    REJECT_LOAN_RENEWAL: {
+      className: 'bg-red-100 text-red-700',
+      icon: <XCircle size={14} />,
+    },
     CREATE_MAINTENANCE: {
       className: 'bg-orange-100 text-orange-700',
+      icon: <Wrench size={14} />,
+    },
+    UPDATE_MAINTENANCE: {
+      className: 'bg-amber-100 text-amber-700',
       icon: <Wrench size={14} />,
     },
     FINISH_MAINTENANCE: {
       className: 'bg-lime-100 text-lime-700',
       icon: <CheckCircle2 size={14} />,
+    },
+    CREATE_LOST_REPORT: {
+      className: 'bg-rose-100 text-rose-700',
+      icon: <AlertTriangle size={14} />,
+    },
+    REVIEW_LOST_REPORT: {
+      className: 'bg-teal-100 text-teal-700',
+      icon: <ClipboardCheck size={14} />,
+    },
+    REJECT_LOST_REPORT: {
+      className: 'bg-red-100 text-red-700',
+      icon: <XCircle size={14} />,
+    },
+    UPDATE_SETTING: {
+      className: 'bg-slate-200 text-slate-800',
+      icon: <Settings size={14} />,
+    },
+    UPDATE_OPERATING_HOURS: {
+      className: 'bg-slate-200 text-slate-800',
+      icon: <Clock size={14} />,
     },
   };
 
@@ -457,12 +694,43 @@ function ActionBadge({ action }: { action: string }) {
   );
 }
 
-function translateEntity(entity: string) {
+function translateResult(result?: string | null) {
+  const normalized = (result || 'SUCCESS').toUpperCase();
+  if (normalized === 'SUCCESS') return 'Sucesso';
+  if (normalized === 'FAILURE' || normalized === 'ERROR') return 'Falha';
+  return normalized;
+}
+
+function ResultBadge({ result }: { result?: string | null }) {
+  const normalized = (result || 'SUCCESS').toUpperCase();
+  const isSuccess = normalized === 'SUCCESS';
+
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${
+        isSuccess
+          ? 'bg-emerald-50 text-emerald-700'
+          : 'bg-rose-50 text-rose-700'
+      }`}
+    >
+      {isSuccess ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
+      {translateResult(result)}
+    </span>
+  );
+}
+
+export function translateEntity(entity: string) {
   const map: Record<string, string> = {
     users: 'Usuários',
+    user_documents: 'Documentos de Usuários',
     equipments: 'Equipamentos',
+    loan_requests: 'Solicitações de Empréstimo',
     loans: 'Empréstimos',
+    loan_renewals: 'Renovações de Empréstimo',
     maintenance: 'Manutenção',
+    lost_reports: 'Ocorrências e Perdas',
+    settings: 'Configurações',
+    operating_hours: 'Horários de Funcionamento',
   };
 
   return map[entity] || entity;

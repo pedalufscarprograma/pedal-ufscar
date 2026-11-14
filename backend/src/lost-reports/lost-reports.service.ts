@@ -2,11 +2,14 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
+import { AuditLogsService } from '../audit-logs/audit-logs.service';
+import { AuditAction } from '../audit-logs/entities/audit-log.entity';
 import { Loan, LoanStatus } from '../loans/entities/loan.entity';
 import { User } from '../users/entities/user.entity';
 import {
@@ -41,7 +44,70 @@ export class LostReportsService {
     private readonly notificationsService: NotificationsService,
 
     private readonly realtimeGateway: RealtimeGateway,
+
+    @Optional()
+    private readonly auditLogsService?: AuditLogsService,
   ) {}
+
+  private sanitizeReport(report: LostReport): LostReport {
+    if (!report) return report;
+    const {
+      occurrenceDocumentPublicId: _occurrenceDocumentPublicId,
+      ...rest
+    } = report as any;
+
+    if (rest.user) {
+      rest.user = {
+        id: rest.user.id,
+        fullName: rest.user.fullName,
+        email: rest.user.email,
+        phone: rest.user.phone ?? null,
+        cpf: rest.user.cpf ?? null,
+        rg: rest.user.rg ?? null,
+        ufscarNumber: rest.user.ufscarNumber ?? null,
+        userType: rest.user.userType,
+        status: rest.user.status,
+        photoUrl: rest.user.photoUrl ?? null,
+      };
+    }
+
+    if (rest.loan) {
+      const {
+        signatureImage: _sig,
+        responsibilityTermText: _term,
+        ...safeLoan
+      } = rest.loan;
+
+      if (safeLoan.user) {
+        safeLoan.user = {
+          id: safeLoan.user.id,
+          fullName: safeLoan.user.fullName,
+          email: safeLoan.user.email,
+          userType: safeLoan.user.userType,
+          status: safeLoan.user.status,
+        };
+      }
+      if (safeLoan.deliveredBy) {
+        safeLoan.deliveredBy = {
+          id: safeLoan.deliveredBy.id,
+          fullName: safeLoan.deliveredBy.fullName,
+          email: safeLoan.deliveredBy.email,
+          userType: safeLoan.deliveredBy.userType,
+        };
+      }
+      if (safeLoan.returnedBy) {
+        safeLoan.returnedBy = {
+          id: safeLoan.returnedBy.id,
+          fullName: safeLoan.returnedBy.fullName,
+          email: safeLoan.returnedBy.email,
+          userType: safeLoan.returnedBy.userType,
+        };
+      }
+      rest.loan = safeLoan;
+    }
+
+    return rest as LostReport;
+  }
 
   private notifyAdminsAboutUserReport(payload?: any) {
     this.realtimeGateway.emitToAdmins(
@@ -69,7 +135,7 @@ export class LostReportsService {
     );
   }
 
-  async create(dto: CreateLostReportDto) {
+  async create(dto: CreateLostReportDto, actor?: User) {
     const loan = await this.loansRepository.findOne({
       where: { id: dto.loanId },
     });
@@ -125,6 +191,15 @@ export class LostReportsService {
     await this.equipmentsRepository.save(loan.equipment);
     await this.loansRepository.save(loan);
 
+    await this.auditLogsService?.register({
+      userId: actor?.id ?? user.id,
+      userName: actor?.fullName ?? user.fullName,
+      action: AuditAction.CREATE_LOST_REPORT,
+      entity: 'lost_reports',
+      entityId: savedReport.id,
+      description: `Ocorrência de perda/furto (${dto.type}) registrada para a bicicleta ${loan.equipment.code} — ${loan.equipment.name} por ${user.fullName}`,
+    });
+
     await this.notificationsService.createWarning(
       user.id,
       'Ocorrência registrada',
@@ -139,19 +214,20 @@ export class LostReportsService {
       loanId: loan.id,
     });
 
-    return savedReport;
+    return this.sanitizeReport(savedReport);
   }
 
   async findAll() {
-    return this.lostReportsRepository.find({
+    const reports = await this.lostReportsRepository.find({
       order: {
         createdAt: 'DESC',
       },
     });
+    return reports.map((r) => this.sanitizeReport(r));
   }
 
   async findByUser(userId: string) {
-    return this.lostReportsRepository.find({
+    const reports = await this.lostReportsRepository.find({
       where: {
         user: {
           id: userId,
@@ -161,6 +237,7 @@ export class LostReportsService {
         createdAt: 'DESC',
       },
     });
+    return reports.map((r) => this.sanitizeReport(r));
   }
 
   async findOne(id: string) {
@@ -172,10 +249,10 @@ export class LostReportsService {
       throw new NotFoundException('Ocorrência não encontrada.');
     }
 
-    return report;
+    return this.sanitizeReport(report);
   }
 
-  async markAsReviewed(id: string, adminNotes?: string) {
+  async markAsReviewed(id: string, adminNotes?: string, actor?: User) {
     const report = await this.findOne(id);
 
     report.status = LostReportStatus.REVIEWED;
@@ -184,6 +261,15 @@ export class LostReportsService {
 
     const savedReport =
       await this.lostReportsRepository.save(report);
+
+    await this.auditLogsService?.register({
+      userId: actor?.id ?? null,
+      userName: actor?.fullName ?? null,
+      action: AuditAction.REVIEW_LOST_REPORT,
+      entity: 'lost_reports',
+      entityId: savedReport.id,
+      description: `Ocorrência analisada referente à bicicleta ${report.loan.equipment.code} do usuário ${report.user.fullName}. Notas: ${report.adminNotes}`,
+    });
 
     await this.notificationsService.createInfo(
       report.user.id,
@@ -205,7 +291,7 @@ export class LostReportsService {
     return savedReport;
   }
 
-  async reject(id: string, adminNotes?: string) {
+  async reject(id: string, adminNotes?: string, actor?: User) {
     const report = await this.findOne(id);
 
     report.status = LostReportStatus.REJECTED;
@@ -214,6 +300,15 @@ export class LostReportsService {
 
     const savedReport =
       await this.lostReportsRepository.save(report);
+
+    await this.auditLogsService?.register({
+      userId: actor?.id ?? null,
+      userName: actor?.fullName ?? null,
+      action: AuditAction.REJECT_LOST_REPORT,
+      entity: 'lost_reports',
+      entityId: savedReport.id,
+      description: `Ocorrência rejeitada referente à bicicleta ${report.loan.equipment.code} do usuário ${report.user.fullName}. Motivo: ${report.adminNotes}`,
+    });
 
     await this.notificationsService.createWarning(
       report.user.id,

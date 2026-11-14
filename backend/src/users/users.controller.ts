@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Param,
   Patch,
@@ -25,7 +26,7 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { RolesGuard } from '../common/guards/roles.guard';
 
-import { UserType } from './entities/user.entity';
+import { User, UserType } from './entities/user.entity';
 import { UserDocumentType } from './entities/user-document.entity';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -33,10 +34,31 @@ import { UserDocumentType } from './entities/user-document.entity';
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
 
+  private isStaff(user?: User): boolean {
+    return (
+      user?.userType === UserType.ADMIN ||
+      user?.userType === UserType.OPERATOR
+    );
+  }
+
+  private assertSelfOrStaff(
+    user: User | undefined,
+    targetUserId: string,
+    message = 'Você não tem permissão para acessar ou alterar dados de outro usuário.',
+  ) {
+    if (!user) {
+      throw new ForbiddenException('Usuário não autenticado.');
+    }
+
+    if (!this.isStaff(user) && user.id !== targetUserId) {
+      throw new ForbiddenException(message);
+    }
+  }
+
   @Roles(UserType.ADMIN, UserType.OPERATOR)
   @Post()
-  create(@Body() createUserDto: CreateUserDto) {
-    return this.usersService.create(createUserDto);
+  create(@Body() createUserDto: CreateUserDto, @Req() req: any) {
+    return this.usersService.create(createUserDto, req?.user);
   }
 
   @Roles(UserType.ADMIN)
@@ -122,6 +144,12 @@ export class UsersController {
     @UploadedFile() file: Express.Multer.File,
     @Req() req: any,
   ) {
+    this.assertSelfOrStaff(
+      req.user,
+      id,
+      'Você só pode atualizar a sua própria foto de perfil.',
+    );
+
     if (!file) {
       throw new BadRequestException(
         'Nenhuma foto de perfil foi enviada.',
@@ -143,10 +171,18 @@ export class UsersController {
   acceptTerms(
     @Param('id') id: string,
     @Body() body: { termsVersion: string },
+    @Req() req: any,
   ) {
+    this.assertSelfOrStaff(
+      req.user,
+      id,
+      'Você só pode aceitar os termos de uso da sua própria conta.',
+    );
+
     return this.usersService.acceptTerms(
       id,
       body.termsVersion,
+      req?.user,
     );
   }
 
@@ -221,7 +257,14 @@ export class UsersController {
     @Param('id') id: string,
     @UploadedFile() file: Express.Multer.File,
     @Body() body: { type: UserDocumentType },
+    @Req() req: any,
   ) {
+    this.assertSelfOrStaff(
+      req.user,
+      id,
+      'Você só pode enviar documentos para o seu próprio cadastro.',
+    );
+
     if (!file) {
       throw new BadRequestException(
         'Nenhum documento foi enviado.',
@@ -232,6 +275,7 @@ export class UsersController {
       id,
       file,
       body.type,
+      req?.user,
     );
   }
 
@@ -244,7 +288,13 @@ export class UsersController {
     UserType.OUTSOURCED_WORKER,
   )
   @Get(':id/documents')
-  getDocuments(@Param('id') id: string) {
+  getDocuments(@Param('id') id: string, @Req() req: any) {
+    this.assertSelfOrStaff(
+      req.user,
+      id,
+      'Você não tem permissão para visualizar documentos de outro usuário.',
+    );
+
     return this.usersService.getDocuments(id);
   }
 }

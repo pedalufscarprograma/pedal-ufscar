@@ -1,7 +1,14 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
+
+const localTmpDir = path.resolve(__dirname, 'node_modules/.tmp');
+fs.mkdirSync(localTmpDir, { recursive: true });
+process.env.TEMP = localTmpDir;
+process.env.TMP = localTmpDir;
 
 export default defineConfig({
   plugins: [

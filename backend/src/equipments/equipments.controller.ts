@@ -6,6 +6,7 @@ import {
   Param,
   Patch,
   Post,
+  Req,
   UploadedFile,
   UseGuards,
   UseInterceptors,
@@ -40,8 +41,8 @@ export class EquipmentsController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserType.ADMIN, UserType.OPERATOR)
   @Post()
-  create(@Body() createEquipmentDto: CreateEquipmentDto) {
-    return this.equipmentsService.create(createEquipmentDto);
+  create(@Body() createEquipmentDto: CreateEquipmentDto, @Req() req: any) {
+    return this.equipmentsService.create(createEquipmentDto, req?.user);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -144,10 +145,12 @@ export class EquipmentsController {
   update(
     @Param('id') id: string,
     @Body() updateEquipmentDto: Partial<CreateEquipmentDto>,
+    @Req() req: any,
   ) {
     return this.equipmentsService.update(
       id,
       updateEquipmentDto,
+      req?.user,
     );
   }
 
@@ -157,24 +160,26 @@ export class EquipmentsController {
   updateStatus(
     @Param('id') id: string,
     @Body() body: { status: EquipmentStatus },
+    @Req() req: any,
   ) {
     return this.equipmentsService.updateStatus(
       id,
       body.status,
+      req?.user,
     );
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserType.ADMIN, UserType.OPERATOR)
   @Patch(':id/publish')
-  publish(@Param('id') id: string) {
-    return this.equipmentsService.publish(id);
+  publish(@Param('id') id: string, @Req() req: any) {
+    return this.equipmentsService.publish(id, req?.user);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserType.ADMIN, UserType.OPERATOR)
   @Patch(':id/unpublish')
-  unpublish(@Param('id') id: string) {
-    return this.equipmentsService.unpublish(id);
+  unpublish(@Param('id') id: string, @Req() req: any) {
+    return this.equipmentsService.unpublish(id, req?.user);
   }
 }

@@ -1,4 +1,5 @@
 import {
+  IsBoolean,
   IsEmail,
   IsEnum,
   IsOptional,
@@ -33,6 +34,18 @@ export class RegisterDto {
 
   @IsOptional()
   @IsString()
+  birthDate?: string;
+
+  @IsOptional()
+  @IsString()
+  birthPlace?: string;
+
+  @IsOptional()
+  @IsString()
+  nationality?: string;
+
+  @IsOptional()
+  @IsString()
   ufscarNumber?: string;
 
   @IsOptional()
@@ -43,15 +56,25 @@ export class RegisterDto {
   @IsString()
   address?: string;
 
-  // NOVO CAMPO
+  @IsOptional()
+  @IsBoolean()
+  residenceProofInOwnName?: boolean;
+
   @IsOptional()
   @IsString()
   racialIdentity?: string;
 
-  // NOVO CAMPO
   @IsOptional()
   @IsString()
   indigenousPeople?: string;
+
+  @IsOptional()
+  @IsString()
+  genderIdentity?: string;
+
+  @IsOptional()
+  @IsString()
+  socialClass?: string;
 
   @IsEnum(UserType)
   userType!: UserType;

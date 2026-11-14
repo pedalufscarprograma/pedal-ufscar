@@ -11,6 +11,7 @@ import { Equipment } from '../equipments/entities/equipment.entity';
 import { Loan } from '../loans/entities/loan.entity';
 import { Setting } from '../settings/entities/setting.entity';
 
+import { AuditLogsModule } from '../audit-logs/audit-logs.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { OperatingHoursModule } from '../operating-hours/operating-hours.module';
 import { RealtimeModule } from '../realtime/realtime.module';
@@ -24,9 +25,10 @@ import { RealtimeModule } from '../realtime/realtime.module';
       Loan,
       Setting,
     ]),
+    AuditLogsModule,
     NotificationsModule,
     OperatingHoursModule,
-    RealtimeModule
+    RealtimeModule,
   ],
   controllers: [LoanRequestsController],
   providers: [

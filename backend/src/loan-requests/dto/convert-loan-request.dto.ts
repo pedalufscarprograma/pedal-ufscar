@@ -1,5 +1,6 @@
 import {
   IsBoolean,
+  IsNotEmpty,
   IsOptional,
   IsString,
 } from 'class-validator';
@@ -15,11 +16,15 @@ export class ConvertLoanRequestDto {
   @IsString()
   signatureImage!: string;
 
-  @IsOptional()
+  @IsNotEmpty({
+    message: 'É obrigatório selecionar um capacete disponível para a retirada.',
+  })
   @IsString()
-  helmetId?: string;
+  helmetId!: string;
 
-  @IsOptional()
+  @IsNotEmpty({
+    message: 'É obrigatório selecionar uma trava disponível para a retirada.',
+  })
   @IsString()
-  lockId?: string;
+  lockId!: string;
 }

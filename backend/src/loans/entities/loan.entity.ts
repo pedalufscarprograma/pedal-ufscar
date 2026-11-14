@@ -2,6 +2,7 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  JoinColumn,
   ManyToOne,
   PrimaryGeneratedColumn,
   UpdateDateColumn,
@@ -34,19 +35,43 @@ export class Loan {
   })
   equipment!: Equipment;
 
-  // Capacete entregue junto
+  // Capacete entregue junto (nullable para compatibilidade com empréstimos antigos)
   @ManyToOne(() => Equipment, {
     eager: true,
     nullable: true,
   })
   helmet!: Equipment | null;
 
-  // Trava entregue junto
+  // Trava entregue junto (nullable para compatibilidade com empréstimos antigos)
   @ManyToOne(() => Equipment, {
     eager: true,
     nullable: true,
   })
   lock!: Equipment | null;
+
+  // Operador/administrador responsável pela entrega na retirada
+  @ManyToOne(() => User, {
+    eager: true,
+    nullable: true,
+    onDelete: 'SET NULL',
+  })
+  @JoinColumn({
+    name: 'delivered_by_id',
+    foreignKeyConstraintName: 'FK_loans_delivered_by_user',
+  })
+  deliveredBy!: User | null;
+
+  // Operador/administrador responsável pelo recebimento na devolução
+  @ManyToOne(() => User, {
+    eager: true,
+    nullable: true,
+    onDelete: 'SET NULL',
+  })
+  @JoinColumn({
+    name: 'returned_by_id',
+    foreignKeyConstraintName: 'FK_loans_returned_by_user',
+  })
+  returnedBy!: User | null;
 
   @Column({
     name: 'loan_date',
@@ -111,6 +136,7 @@ export class Loan {
     name: 'responsibility_term_text',
     type: 'text',
     nullable: true,
+    select: false,
   })
   responsibilityTermText!: string | null;
 
@@ -118,6 +144,7 @@ export class Loan {
     name: 'signature_image',
     type: 'text',
     nullable: true,
+    select: false,
   })
   signatureImage!: string | null;
 

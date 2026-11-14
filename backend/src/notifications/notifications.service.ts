@@ -1,4 +1,5 @@
 import {
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -13,7 +14,7 @@ import {
 
 import { CreateNotificationDto } from './dto/create-notification.dto';
 
-import { User } from '../users/entities/user.entity';
+import { User, UserType } from '../users/entities/user.entity';
 
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 
@@ -28,6 +29,22 @@ export class NotificationsService {
 
     private readonly realtimeGateway: RealtimeGateway,
   ) {}
+
+  private sanitizeNotification(notification: Notification): Notification {
+    if (!notification) return notification;
+    if (notification.user) {
+      return {
+        ...notification,
+        user: {
+          id: notification.user.id,
+          fullName: notification.user.fullName,
+          email: notification.user.email,
+          userType: notification.user.userType,
+        } as User,
+      };
+    }
+    return notification;
+  }
 
   async create(dto: CreateNotificationDto) {
     const user = await this.usersRepository.findOne({
@@ -48,8 +65,9 @@ export class NotificationsService {
       isRead: false,
     });
 
-    const savedNotification =
-      await this.notificationsRepository.save(notification);
+    const savedNotification = this.sanitizeNotification(
+      await this.notificationsRepository.save(notification),
+    );
 
     this.realtimeGateway.emitToUser(
       user.id,
@@ -113,11 +131,16 @@ export class NotificationsService {
   }
 
   async findAll() {
-    return this.notificationsRepository.find({
+    const notifications = await this.notificationsRepository.find({
+      relations: {
+        user: true,
+      },
       order: {
         createdAt: 'DESC',
       },
     });
+
+    return notifications.map((item) => this.sanitizeNotification(item));
   }
 
   async findByUser(userId: string) {
@@ -133,7 +156,7 @@ export class NotificationsService {
     });
   }
 
-  async markAsRead(id: string) {
+  async markAsRead(id: string, actor?: User) {
     const notification =
       await this.notificationsRepository.findOne({
         where: {
@@ -150,30 +173,62 @@ export class NotificationsService {
       );
     }
 
+    const isStaff =
+      actor?.userType === UserType.ADMIN ||
+      actor?.userType === UserType.OPERATOR;
+
+    if (actor && !isStaff && notification.user?.id !== actor.id) {
+      throw new ForbiddenException(
+        'Você não tem permissão para alterar notificações de outro usuário.',
+      );
+    }
+
     notification.isRead = true;
 
-    const savedNotification =
-      await this.notificationsRepository.save(notification);
-
-    this.realtimeGateway.emitToUser(
-      savedNotification.user.id,
-      'notifications.updated',
-      savedNotification,
+    const savedNotification = this.sanitizeNotification(
+      await this.notificationsRepository.save(notification),
     );
+
+    if (savedNotification.user?.id) {
+      this.realtimeGateway.emitToUser(
+        savedNotification.user.id,
+        'notifications.updated',
+        savedNotification,
+      );
+    }
 
     return savedNotification;
   }
 
   async markAllAsRead(userId: string) {
+    if (typeof this.notificationsRepository.update === 'function') {
+      await this.notificationsRepository.update(
+        {
+          user: { id: userId },
+          isRead: false,
+        },
+        {
+          isRead: true,
+        },
+      );
+
+      this.realtimeGateway.emitToUser(
+        userId,
+        'notifications.updated',
+        {
+          readAll: true,
+        },
+      );
+
+      return this.findByUser(userId);
+    }
+
     const notifications =
       await this.notificationsRepository.find({
         where: {
           user: {
             id: userId,
           },
-        },
-        relations: {
-          user: true,
         },
       });
 

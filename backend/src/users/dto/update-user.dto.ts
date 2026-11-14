@@ -1,4 +1,10 @@
-import { IsEmail, IsEnum, IsOptional, IsString } from 'class-validator';
+import {
+  IsBoolean,
+  IsEmail,
+  IsEnum,
+  IsOptional,
+  IsString,
+} from 'class-validator';
 
 import { UserStatus, UserType } from '../entities/user.entity';
 
@@ -46,6 +52,10 @@ export class UpdateUserDto {
   @IsOptional()
   @IsString()
   address?: string | null;
+
+  @IsOptional()
+  @IsBoolean()
+  residenceProofInOwnName?: boolean | null;
 
   @IsOptional()
   @IsEnum(UserType)

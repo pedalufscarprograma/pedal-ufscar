@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
+import { AuditLogsModule } from '../audit-logs/audit-logs.module';
 import { OperatingHour } from './entities/operating-hour.entity';
 import { OperatingHoursController } from './operating-hours.controller';
 import { OperatingHoursService } from './operating-hours.service';
@@ -8,6 +9,7 @@ import { OperatingHoursService } from './operating-hours.service';
 @Module({
   imports: [
     TypeOrmModule.forFeature([OperatingHour]),
+    AuditLogsModule,
   ],
   controllers: [OperatingHoursController],
   providers: [OperatingHoursService],

@@ -11,7 +11,9 @@ import { User } from './user.entity';
 export enum UserDocumentType {
   RG_CIN = 'rg_cin',
   RA_IDENTIDADE_FUNCIONAL = 'ra_identidade_funcional',
+  ATESTADO_MATRICULA = 'atestado_matricula',
   COMPROVANTE_ENDERECO = 'comprovante_endereco',
+  DECLARACAO_RESIDENCIA = 'declaracao_residencia',
 }
 
 @Entity('user_documents')

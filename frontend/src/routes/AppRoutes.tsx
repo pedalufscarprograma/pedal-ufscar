@@ -2,6 +2,7 @@ import { Suspense, lazy } from 'react';
 import { Route, Routes } from 'react-router-dom';
 
 import { ProtectedRoute } from '../components/ProtectedRoute';
+import { SeoManager } from '../components/SeoManager';
 
 const LoginPage = lazy(() => import('../pages/LoginPage'));
 const DashboardPage = lazy(() => import('../pages/DashboardPage'));
@@ -43,7 +44,9 @@ function RouteLoadingFallback() {
 
 export function AppRoutes() {
   return (
-    <Suspense fallback={<RouteLoadingFallback />}>
+    <>
+      <SeoManager />
+      <Suspense fallback={<RouteLoadingFallback />}>
       <Routes>
         {/* Públicas */}
         <Route path="/" element={<LoginPage />} />
@@ -177,6 +180,7 @@ export function AppRoutes() {
           }
         />
       </Routes>
-    </Suspense>
+      </Suspense>
+    </>
   );
 }

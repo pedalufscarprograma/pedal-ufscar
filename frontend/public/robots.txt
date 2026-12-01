@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+
+# Arquivo estático legado vazio (sem HTML/noindex)
+Disallow: /forgot-password
+
+Sitemap: https://pedal-ufscar-frontend.onrender.com/sitemap.xml

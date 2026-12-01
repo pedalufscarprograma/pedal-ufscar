@@ -72,34 +72,36 @@ export default function LoginPage() {
           </div>
 
           <h1 className="mt-8 text-5xl font-black leading-tight">
-            Sistema
+            Projeto
             <br />
             PEDAL-UFSCar
           </h1>
 
           <p className="mt-6 max-w-xl text-lg leading-relaxed text-slate-300">
-            Plataforma para gestão de empréstimos de bicicletas, controle de
-            usuários, equipamentos, devoluções e estatísticas operacionais.
+            Plataforma de empréstimo de bicicletas da UFSCar. Realize seu
+            cadastro, consulte bicicletas disponíveis, solicite empréstimos e
+            acompanhe suas solicitações online, incentivando a mobilidade
+            sustentável na Universidade Federal de São Carlos.
           </p>
         </div>
 
         <div className="rounded-3xl bg-white/10 p-6 backdrop-blur">
           <p className="text-sm uppercase tracking-widest text-slate-400">
-            Módulos disponíveis
+            Serviços da plataforma
           </p>
 
           <div className="mt-4 grid grid-cols-2 gap-3 text-sm font-semibold">
             <span className="rounded-xl bg-white/10 px-4 py-3">
-              Usuários
+              Cadastro Online
             </span>
             <span className="rounded-xl bg-white/10 px-4 py-3">
-              Equipamentos
+              Bicicletas Disponíveis
             </span>
             <span className="rounded-xl bg-white/10 px-4 py-3">
-              Empréstimos
+              Solicitação de Empréstimos
             </span>
             <span className="rounded-xl bg-white/10 px-4 py-3">
-              Dashboard
+              Mobilidade Sustentável UFSCar
             </span>
           </div>
         </div>
@@ -117,7 +119,7 @@ export default function LoginPage() {
             </h2>
 
             <p className="mt-2 text-sm text-slate-500">
-              Acesse o PEDAL-UFSCar conforme seu perfil.
+              Acesse o PEDAL-UFSCar para empréstimo e solicitação de bicicletas na UFSCar.
             </p>
           </div>
 
@@ -186,8 +188,9 @@ export default function LoginPage() {
             </p>
           </div>
 
-          <p className="mt-8 text-center text-xs text-slate-400">
-            PEDAL-UFSCar · Sistema de gestão de bicicletas
+          <p className="mt-8 text-center text-xs leading-relaxed text-slate-400">
+            PEDAL-UFSCar · Plataforma de empréstimo de bicicletas e mobilidade
+            sustentável na UFSCar
           </p>
         </div>
       </div>

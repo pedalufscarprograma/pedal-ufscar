@@ -2,21 +2,188 @@
 <html lang="pt-BR">
   <head>
     <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 
+    <title>PEDAL-UFSCar | Empréstimo de Bicicletas</title>
+    <meta
+      name="description"
+      content="Plataforma de empréstimo de bicicletas da UFSCar. Realize seu cadastro, consulte bicicletas disponíveis, solicite empréstimos e acompanhe suas solicitações online."
+    />
+    <meta name="robots" content="index, follow" />
+    <meta name="googlebot" content="index, follow" />
+    <meta name="application-name" content="PEDAL-UFSCar" />
+
+    <link rel="canonical" href="https://pedal-ufscar-frontend.onrender.com/" />
+
+    <script>
+      (function () {
+        var origin = 'https://pedal-ufscar-frontend.onrender.com';
+        var path = window.location.pathname || '/';
+        if (path.length > 1 && path.endsWith('/')) {
+          path = path.slice(0, -1);
+        }
+        var publicPaths = ['/', '/public/register', '/public/login'];
+        var canonical = document.querySelector('link[rel="canonical"]');
+        var robots = document.querySelector('meta[name="robots"]');
+        var googlebot = document.querySelector('meta[name="googlebot"]');
+
+        if (publicPaths.indexOf(path) !== -1) {
+          if (canonical) {
+            canonical.setAttribute('href', origin + path);
+          }
+        } else {
+          if (robots) {
+            robots.setAttribute('content', 'noindex, nofollow, noarchive');
+          }
+          if (googlebot) {
+            googlebot.setAttribute('content', 'noindex, nofollow, noarchive');
+          }
+          if (canonical) {
+            canonical.parentNode.removeChild(canonical);
+          }
+        }
+      })();
+    </script>
+
+    <!-- Favicons e Identidade Visual PEDAL-UFSCar -->
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.json" />
 
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#4f46e5" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="PEDAL" />
 
-    <title>PEDAL-UFSCar</title>
+    <!-- Open Graph (Facebook, WhatsApp, LinkedIn) -->
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="pt_BR" />
+    <meta property="og:site_name" content="PEDAL-UFSCar" />
+    <meta property="og:title" content="PEDAL-UFSCar | Empréstimo de Bicicletas" />
+    <meta
+      property="og:description"
+      content="Plataforma de empréstimo de bicicletas da UFSCar. Realize seu cadastro, consulte bicicletas disponíveis, solicite empréstimos e acompanhe suas solicitações online."
+    />
+    <meta property="og:url" content="https://pedal-ufscar-frontend.onrender.com/" />
+    <meta
+      property="og:image"
+      content="https://pedal-ufscar-frontend.onrender.com/icon-512.png"
+    />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="512" />
+    <meta property="og:image:height" content="512" />
+    <meta
+      property="og:image:alt"
+      content="PEDAL-UFSCar — Plataforma de empréstimo de bicicletas da UFSCar"
+    />
+
+    <!-- Twitter / Redes Sociais -->
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="PEDAL-UFSCar | Empréstimo de Bicicletas" />
+    <meta
+      name="twitter:description"
+      content="Plataforma de empréstimo de bicicletas da UFSCar. Realize seu cadastro, consulte bicicletas disponíveis, solicite empréstimos e acompanhe suas solicitações online."
+    />
+    <meta
+      name="twitter:image"
+      content="https://pedal-ufscar-frontend.onrender.com/icon-512.png"
+    />
+
+    <!-- Dados Estruturados JSON-LD -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebSite",
+            "@id": "https://pedal-ufscar-frontend.onrender.com/#website",
+            "name": "PEDAL-UFSCar",
+            "alternateName": [
+              "PEDAL UFSCar",
+              "Projeto PEDAL-UFSCar",
+              "Sistema PEDAL-UFSCar"
+            ],
+            "url": "https://pedal-ufscar-frontend.onrender.com/",
+            "inLanguage": "pt-BR",
+            "description": "Plataforma de empréstimo de bicicletas da UFSCar. Realize seu cadastro, consulte bicicletas disponíveis, solicite empréstimos e acompanhe suas solicitações online."
+          },
+          {
+            "@type": "WebApplication",
+            "@id": "https://pedal-ufscar-frontend.onrender.com/#webapp",
+            "name": "PEDAL-UFSCar | Empréstimo de Bicicletas",
+            "url": "https://pedal-ufscar-frontend.onrender.com/",
+            "inLanguage": "pt-BR",
+            "applicationCategory": "EducationalApplication",
+            "operatingSystem": "Web",
+            "description": "Plataforma digital do Projeto PEDAL-UFSCar para cadastro de usuários, consulta de bicicletas disponíveis, solicitação e acompanhamento de empréstimos de bicicletas e equipamentos na Universidade Federal de São Carlos (UFSCar).",
+            "provider": {
+              "@type": "CollegeOrUniversity",
+              "name": "Universidade Federal de São Carlos (UFSCar)"
+            }
+          }
+        ]
+      }
+    </script>
   </head>
 
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <main
+        style="
+          min-height: 100vh;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          background-color: #f1f5f9;
+          color: #0f172a;
+          font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+          padding: 24px;
+        "
+      >
+        <section
+          style="
+            max-width: 640px;
+            width: 100%;
+            background: #ffffff;
+            border-radius: 24px;
+            padding: 32px;
+            box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+          "
+        >
+          <h1 style="margin: 0 0 12px; font-size: 1.75rem; font-weight: 800; color: #0f172a;">
+            PEDAL-UFSCar | Empréstimo de Bicicletas
+          </h1>
+          <p style="margin: 0 0 16px; font-size: 1rem; line-height: 1.6; color: #334155;">
+            Plataforma de empréstimo de bicicletas da Universidade Federal de São Carlos (UFSCar).
+            Realize seu cadastro, consulte bicicletas disponíveis, solicite empréstimos e acompanhe
+            suas solicitações online no Projeto PEDAL-UFSCar, promovendo a mobilidade sustentável
+            no campus.
+          </p>
+          <nav aria-label="Acesso rápido ao PEDAL-UFSCar" style="display: flex; gap: 16px; flex-wrap: wrap;">
+            <a
+              href="/public/login"
+              style="color: #2563eb; font-weight: 700; text-decoration: none;"
+            >
+              Entrar no sistema
+            </a>
+            <a
+              href="/public/register"
+              style="color: #2563eb; font-weight: 700; text-decoration: none;"
+            >
+              Criar conta no PEDAL-UFSCar
+            </a>
+          </nav>
+        </section>
+      </main>
+    </div>
+    <noscript>
+      <div style="padding: 16px; text-align: center; font-family: sans-serif;">
+        Para utilizar os recursos interativos da plataforma PEDAL-UFSCar (empréstimo e solicitação
+        de bicicletas na UFSCar), habilite o JavaScript no seu navegador.
+      </div>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

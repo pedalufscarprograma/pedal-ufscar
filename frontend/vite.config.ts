@@ -24,9 +24,10 @@ export default defineConfig({
         'apple-touch-icon.png',
       ],
       manifest: {
-        name: 'PEDAL UFSCar',
-        short_name: 'PEDAL',
-        description: 'Sistema de empréstimo de bicicletas da UFSCar',
+        name: 'PEDAL-UFSCar | Empréstimo de Bicicletas',
+        short_name: 'PEDAL-UFSCar',
+        description:
+          'Plataforma de empréstimo de bicicletas da UFSCar. Realize seu cadastro, consulte bicicletas disponíveis, solicite empréstimos e acompanhe suas solicitações online.',
         theme_color: '#4f46e5',
         background_color: '#ffffff',
         display: 'standalone',
@@ -62,6 +63,12 @@ export default defineConfig({
         cleanupOutdatedCaches: true,
         clientsClaim: true,
         skipWaiting: true,
+        globIgnores: ['**/google*.html'],
+        navigateFallbackDenylist: [
+          /^\/robots\.txt$/,
+          /^\/sitemap\.xml$/,
+          /^\/google[a-z0-9_-]+\.html$/i,
+        ],
       },
     }),
   ],

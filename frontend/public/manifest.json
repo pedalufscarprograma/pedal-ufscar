@@ -1,7 +1,7 @@
 {
-  "name": "PEDAL-UFSCar",
-  "short_name": "PEDAL",
-  "description": "Sistema de empréstimo de bicicletas da UFSCar",
+  "name": "PEDAL-UFSCar | Empréstimo de Bicicletas",
+  "short_name": "PEDAL-UFSCar",
+  "description": "Plataforma de empréstimo de bicicletas da UFSCar. Realize seu cadastro, consulte bicicletas disponíveis, solicite empréstimos e acompanhe suas solicitações online.",
   "start_url": "/public/login",
   "display": "standalone",
   "background_color": "#f1f5f9",

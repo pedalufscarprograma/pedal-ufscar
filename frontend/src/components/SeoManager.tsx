@@ -118,6 +118,28 @@ function syncCanonicalLink(href: string | null) {
   link.setAttribute('href', href);
 }
 
+function syncHreflangLink(href: string | null) {
+  let link = document.head.querySelector<HTMLLinkElement>(
+    'link[rel="alternate"][hreflang="pt-BR"]',
+  );
+
+  if (!href) {
+    if (link) {
+      link.remove();
+    }
+    return;
+  }
+
+  if (!link) {
+    link = document.createElement('link');
+    link.setAttribute('rel', 'alternate');
+    link.setAttribute('hreflang', 'pt-BR');
+    document.head.appendChild(link);
+  }
+
+  link.setAttribute('href', href);
+}
+
 export function SeoManager() {
   const location = useLocation();
 
@@ -134,6 +156,7 @@ export function SeoManager() {
     upsertMetaTag('name', 'robots', seo.robots);
     upsertMetaTag('name', 'googlebot', seo.robots);
     syncCanonicalLink(canonicalUrl);
+    syncHreflangLink(canonicalUrl);
 
     upsertMetaTag('property', 'og:title', seo.title);
     upsertMetaTag('property', 'og:description', seo.description);

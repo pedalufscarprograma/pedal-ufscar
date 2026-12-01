@@ -18,7 +18,8 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: [
-        'favicon.svg',
+        'favicon-96x96.png',
+        'favicon.ico',
         'favicon-16.png',
         'favicon-32.png',
         'apple-touch-icon.png',
@@ -26,6 +27,7 @@ export default defineConfig({
       manifest: {
         name: 'PEDAL-UFSCar | Empréstimo de Bicicletas',
         short_name: 'PEDAL-UFSCar',
+        lang: 'pt-BR',
         description:
           'Plataforma de empréstimo de bicicletas da UFSCar. Realize seu cadastro, consulte bicicletas disponíveis, solicite empréstimos e acompanhe suas solicitações online.',
         theme_color: '#4f46e5',

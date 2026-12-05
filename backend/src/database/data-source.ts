@@ -11,9 +11,11 @@ import { MaintenanceRecord } from '../maintenance/entities/maintenance-record.en
 import { LostReport } from '../lost-reports/entities/lost-report.entity';
 import { Setting } from '../settings/entities/setting.entity';
 import { OperatingHour } from '../operating-hours/entities/operating-hour.entity';
+import { OperatingHourPeriod } from '../operating-hours/entities/operating-hour-period.entity';
 import { PasswordResetToken } from '../auth/entities/password-reset-token.entity';
 import { PedalUfscarImprovements1762099200000 } from './migrations/1762099200000-PedalUfscarImprovements';
 import { PerformanceOptimizationIndexes1762185600000 } from './migrations/1762185600000-PerformanceOptimizationIndexes';
+import { EquipmentStatesAndMultipleOperatingHours1764800000000 } from './migrations/1764800000000-EquipmentStatesAndMultipleOperatingHours';
 
 const databaseUrl = process.env.DATABASE_URL;
 
@@ -30,12 +32,14 @@ const entities = [
   LostReport,
   Setting,
   OperatingHour,
+  OperatingHourPeriod,
   PasswordResetToken,
 ];
 
 const migrations = [
   PedalUfscarImprovements1762099200000,
   PerformanceOptimizationIndexes1762185600000,
+  EquipmentStatesAndMultipleOperatingHours1764800000000,
 ];
 
 export const dataSourceOptions: DataSourceOptions = databaseUrl

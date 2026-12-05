@@ -19,6 +19,7 @@ import { RealtimeModule } from './realtime/realtime.module';
 import { CloudinaryModule } from './cloudinary/cloudinary.module';
 import { PedalUfscarImprovements1762099200000 } from './database/migrations/1762099200000-PedalUfscarImprovements';
 import { PerformanceOptimizationIndexes1762185600000 } from './database/migrations/1762185600000-PerformanceOptimizationIndexes';
+import { EquipmentStatesAndMultipleOperatingHours1764800000000 } from './database/migrations/1764800000000-EquipmentStatesAndMultipleOperatingHours';
 
 @Module({
   imports: [
@@ -46,6 +47,7 @@ import { PerformanceOptimizationIndexes1762185600000 } from './database/migratio
         const migrations = [
           PedalUfscarImprovements1762099200000,
           PerformanceOptimizationIndexes1762185600000,
+          EquipmentStatesAndMultipleOperatingHours1764800000000,
         ];
 
         if (databaseUrl) {

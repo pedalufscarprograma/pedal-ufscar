@@ -54,6 +54,7 @@ interface Equipment {
   name: string;
   type: string;
   status: string;
+  administrativeStatus?: string;
   photoUrl?: string | null;
 }
 
@@ -154,6 +155,9 @@ export default function ReportsPage() {
     const helmets = equipments.filter((item) => item.type === 'helmet');
     const locks = equipments.filter((item) => item.type === 'lock');
 
+    const isActiveAdmin = (item: Equipment) =>
+      (item.administrativeStatus || (item.status === 'inactive' ? 'inactive' : 'active')) === 'active';
+
     return {
       usersTotal: users.length,
       usersApproved: users.filter((user) => user.status === 'approved').length,
@@ -161,20 +165,31 @@ export default function ReportsPage() {
       usersSuspended: users.filter((user) => user.status === 'suspended').length,
 
       equipmentsTotal: equipments.length,
+      equipmentsActive: equipments.filter((item) => isActiveAdmin(item)).length,
+      equipmentsInStorage: equipments.filter((item) => item.administrativeStatus === 'in_storage').length,
+      equipmentsInternalUse: equipments.filter((item) => item.administrativeStatus === 'internal_use').length,
+      equipmentsInactive: equipments.filter(
+        (item) => (item.administrativeStatus || (item.status === 'inactive' ? 'inactive' : 'active')) === 'inactive',
+      ).length,
 
       bikesTotal: bikes.length,
-      bikesAvailable: bikes.filter((item) => item.status === 'available').length,
+      bikesAvailable: bikes.filter((item) => isActiveAdmin(item) && item.status === 'available').length,
       bikesLoaned: bikes.filter((item) => item.status === 'loaned').length,
       bikesMaintenance: bikes.filter((item) => item.status === 'maintenance').length,
       bikesLost: bikes.filter((item) => item.status === 'lost').length,
       bikesDamaged: bikes.filter((item) => item.status === 'damaged').length,
+      bikesInStorage: bikes.filter((item) => item.administrativeStatus === 'in_storage').length,
+      bikesInternalUse: bikes.filter((item) => item.administrativeStatus === 'internal_use').length,
+      bikesInactive: bikes.filter(
+        (item) => (item.administrativeStatus || (item.status === 'inactive' ? 'inactive' : 'active')) === 'inactive',
+      ).length,
 
       helmetsTotal: helmets.length,
-      helmetsAvailable: helmets.filter((item) => item.status === 'available').length,
+      helmetsAvailable: helmets.filter((item) => isActiveAdmin(item) && item.status === 'available').length,
       helmetsLoaned: helmets.filter((item) => item.status === 'loaned').length,
 
       locksTotal: locks.length,
-      locksAvailable: locks.filter((item) => item.status === 'available').length,
+      locksAvailable: locks.filter((item) => isActiveAdmin(item) && item.status === 'available').length,
       locksLoaned: locks.filter((item) => item.status === 'loaned').length,
 
       loansTotal: loans.length,
@@ -198,6 +213,9 @@ export default function ReportsPage() {
     { name: 'Disponíveis', value: stats.bikesAvailable },
     { name: 'Emprestadas', value: stats.bikesLoaned },
     { name: 'Manutenção', value: stats.bikesMaintenance },
+    { name: 'Em depósito', value: stats.bikesInStorage },
+    { name: 'Uso interno', value: stats.bikesInternalUse },
+    { name: 'Inativas', value: stats.bikesInactive },
     { name: 'Perdidas', value: stats.bikesLost },
     { name: 'Danificadas', value: stats.bikesDamaged },
   ];
@@ -260,11 +278,18 @@ export default function ReportsPage() {
       { Indicador: 'Usuários suspensos', Valor: stats.usersSuspended },
 
       { Indicador: 'Equipamentos cadastrados', Valor: stats.equipmentsTotal },
+      { Indicador: 'Equipamentos ativos (estado administrativo)', Valor: stats.equipmentsActive },
+      { Indicador: 'Equipamentos em depósito', Valor: stats.equipmentsInStorage },
+      { Indicador: 'Equipamentos de uso interno', Valor: stats.equipmentsInternalUse },
+      { Indicador: 'Equipamentos inativos', Valor: stats.equipmentsInactive },
 
       { Indicador: 'Bicicletas cadastradas', Valor: stats.bikesTotal },
-      { Indicador: 'Bicicletas disponíveis', Valor: stats.bikesAvailable },
+      { Indicador: 'Bicicletas disponíveis (ativas)', Valor: stats.bikesAvailable },
       { Indicador: 'Bicicletas emprestadas', Valor: stats.bikesLoaned },
       { Indicador: 'Bicicletas em manutenção', Valor: stats.bikesMaintenance },
+      { Indicador: 'Bicicletas em depósito', Valor: stats.bikesInStorage },
+      { Indicador: 'Bicicletas de uso interno', Valor: stats.bikesInternalUse },
+      { Indicador: 'Bicicletas inativas', Valor: stats.bikesInactive },
       { Indicador: 'Bicicletas perdidas', Valor: stats.bikesLost },
       { Indicador: 'Bicicletas danificadas', Valor: stats.bikesDamaged },
 
@@ -498,7 +523,7 @@ export default function ReportsPage() {
                   {bikesChartData.map((_, index) => (
                     <Cell
                       key={index}
-                      fill={['#16a34a', '#4f46e5', '#f97316', '#dc2626', '#f59e0b'][index]}
+                      fill={['#16a34a', '#4f46e5', '#f97316', '#d97706', '#7c3aed', '#64748b', '#dc2626', '#f59e0b'][index % 8]}
                     />
                   ))}
                 </Bar>

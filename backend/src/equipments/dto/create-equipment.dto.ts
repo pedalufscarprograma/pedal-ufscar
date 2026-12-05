@@ -1,6 +1,10 @@
-import { IsEnum, IsOptional, IsString } from 'class-validator';
+import { IsBoolean, IsEnum, IsOptional, IsString } from 'class-validator';
 
-import { EquipmentType } from '../entities/equipment.entity';
+import {
+  EquipmentAdministrativeStatus,
+  EquipmentStatus,
+  EquipmentType,
+} from '../entities/equipment.entity';
 
 export class CreateEquipmentDto {
   @IsEnum(EquipmentType)
@@ -18,11 +22,23 @@ export class CreateEquipmentDto {
 
   @IsOptional()
   @IsString()
-  photoUrl?: string;
+  photoUrl?: string | null;
 
   @IsOptional()
   @IsString()
-  photoPublicId?: string;
+  photoPublicId?: string | null;
+
+  @IsOptional()
+  @IsBoolean()
+  removePhoto?: boolean;
+
+  @IsOptional()
+  @IsEnum(EquipmentAdministrativeStatus)
+  administrativeStatus?: EquipmentAdministrativeStatus;
+
+  @IsOptional()
+  @IsEnum(EquipmentStatus)
+  status?: EquipmentStatus;
 
   @IsOptional()
   @IsString()

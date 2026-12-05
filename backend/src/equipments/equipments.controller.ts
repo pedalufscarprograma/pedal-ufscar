@@ -17,7 +17,10 @@ import { memoryStorage } from 'multer';
 
 import { CreateEquipmentDto } from './dto/create-equipment.dto';
 import { EquipmentsService } from './equipments.service';
-import { EquipmentStatus } from './entities/equipment.entity';
+import {
+  EquipmentAdministrativeStatus,
+  EquipmentStatus,
+} from './entities/equipment.entity';
 
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -159,12 +162,27 @@ export class EquipmentsController {
   @Patch(':id/status')
   updateStatus(
     @Param('id') id: string,
-    @Body() body: { status: EquipmentStatus },
+    @Body()
+    body: {
+      status?: EquipmentStatus;
+      administrativeStatus?: EquipmentAdministrativeStatus;
+    },
     @Req() req: any,
   ) {
+    if (body.administrativeStatus !== undefined) {
+      return this.equipmentsService.updateStates(
+        id,
+        {
+          status: body.status,
+          administrativeStatus: body.administrativeStatus,
+        },
+        req?.user,
+      );
+    }
+
     return this.equipmentsService.updateStatus(
       id,
-      body.status,
+      body.status as EquipmentStatus,
       req?.user,
     );
   }

@@ -2,9 +2,12 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  OneToMany,
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
+
+import { OperatingHourPeriod } from './operating-hour-period.entity';
 
 export enum WeekDay {
   SUNDAY = 0,
@@ -50,6 +53,11 @@ export class OperatingHour {
     nullable: true,
   })
   closeTime!: string | null;
+
+  @OneToMany(() => OperatingHourPeriod, (period) => period.operatingHour, {
+    eager: true,
+  })
+  periods?: OperatingHourPeriod[];
 
   @CreateDateColumn({
     name: 'created_at',

@@ -5,13 +5,13 @@ import { toast } from 'sonner';
 
 import {
   Bike,
-  ImageIcon,
   LogIn,
   RefreshCw,
   Send,
 } from 'lucide-react';
 
 import { api } from '../../api/api';
+import { EquipmentImage } from '../../components/EquipmentImage';
 
 interface User {
   id: string;
@@ -27,6 +27,8 @@ interface Equipment {
   description: string | null;
   photoUrl: string | null;
   status: string;
+  administrativeStatus?: string;
+  isPublished?: boolean;
   notes: string | null;
 }
 
@@ -83,7 +85,12 @@ export default function PublicEquipmentPage() {
       return;
     }
 
-    if (equipment.status !== 'available') {
+    const adminStatus = equipment.administrativeStatus || 'active';
+    if (
+      adminStatus !== 'active' ||
+      equipment.status !== 'available' ||
+      equipment.isPublished === false
+    ) {
       toast.warning('Esta bicicleta não está disponível para solicitação.');
       return;
     }
@@ -153,25 +160,27 @@ export default function PublicEquipmentPage() {
           </div>
         ) : (
           <div className="overflow-hidden rounded-3xl bg-white shadow-lg shadow-slate-200/60">
-            {equipment.photoUrl ? (
-              <img
-                src={equipment.photoUrl}
-                alt={equipment.name}
-                className="h-64 w-full object-cover"
-              />
-            ) : (
-              <div className="flex h-64 w-full items-center justify-center bg-slate-100 text-slate-400">
-                <ImageIcon size={48} />
-              </div>
-            )}
+            <EquipmentImage
+              photoUrl={equipment.photoUrl}
+              alt={equipment.name}
+              equipmentType={equipment.type}
+              useOriginal
+              containerClassName="h-64 w-full"
+            />
 
             <div className="p-6">
-              <div className="mb-4 flex items-center justify-between gap-3">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <span className="rounded-full bg-green-100 px-3 py-1 text-xs font-black text-green-700">
                   {equipment.code}
                 </span>
 
-                <StatusBadge status={equipment.status} />
+                <div className="flex flex-wrap items-center gap-2">
+                  {equipment.administrativeStatus &&
+                    equipment.administrativeStatus !== 'active' && (
+                      <AdminStatusBadge status={equipment.administrativeStatus} />
+                    )}
+                  <StatusBadge status={equipment.status} />
+                </div>
               </div>
 
               <h2 className="text-2xl font-black text-slate-900">
@@ -189,7 +198,9 @@ export default function PublicEquipmentPage() {
                 </p>
               </div>
 
-              {equipment.status === 'available' ? (
+              {(equipment.administrativeStatus || 'active') === 'active' &&
+              equipment.status === 'available' &&
+              equipment.isPublished !== false ? (
                 <div className="mt-6">
                   <label className="flex flex-col gap-2">
                     <span className="text-sm font-bold text-slate-700">
@@ -214,8 +225,12 @@ export default function PublicEquipmentPage() {
                   </button>
                 </div>
               ) : (
-                <div className="mt-6 rounded-2xl bg-slate-100 p-4 text-center text-sm font-bold text-slate-500">
-                  Esta bicicleta não está disponível para solicitação no momento.
+                <div className="mt-6 rounded-2xl bg-slate-100 p-4 text-center text-sm font-bold text-slate-600">
+                  {equipment.administrativeStatus === 'in_storage'
+                    ? 'Este equipamento está guardado em depósito e indisponível para empréstimo.'
+                    : equipment.administrativeStatus === 'internal_use'
+                      ? 'Este equipamento é destinado a uso interno do projeto e não está disponível para empréstimo.'
+                      : 'Esta bicicleta não está disponível para solicitação no momento.'}
                 </div>
               )}
 
@@ -241,6 +256,30 @@ export default function PublicEquipmentPage() {
         )}
       </div>
     </div>
+  );
+}
+
+function AdminStatusBadge({ status }: { status: string }) {
+  const classes: Record<string, string> = {
+    in_storage: 'bg-amber-100 text-amber-800',
+    internal_use: 'bg-purple-100 text-purple-800',
+    inactive: 'bg-slate-200 text-slate-700',
+  };
+
+  const labels: Record<string, string> = {
+    in_storage: 'Em depósito',
+    internal_use: 'Uso interno',
+    inactive: 'Inativo',
+  };
+
+  return (
+    <span
+      className={`rounded-full px-3 py-1 text-xs font-black ${
+        classes[status] || 'bg-slate-100 text-slate-700'
+      }`}
+    >
+      {labels[status] || status}
+    </span>
   );
 }
 

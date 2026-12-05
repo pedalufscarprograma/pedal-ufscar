@@ -9,21 +9,23 @@ import {
   Bike,
   Download,
   Edit,
-  ImageIcon,
   PlusCircle,
   QrCode,
   RefreshCw,
   Save,
   Search,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
 
 import { api } from '../api/api';
+import { EquipmentImage } from '../components/EquipmentImage';
 import { DashboardLayout } from '../layouts/DashboardLayout';
 import { socket } from '../realtime/socket';
-import { getThumbnailUrl } from '../utils/cloudinaryImage';
 import { exportToCsv } from '../utils/exportCsv';
+
+type AdministrativeStatus = 'active' | 'in_storage' | 'internal_use' | 'inactive';
 
 interface Equipment {
   id: string;
@@ -32,10 +34,9 @@ interface Equipment {
   name: string;
   description: string | null;
   photoUrl: string | null;
-  photoPublicId: string | null;
+  administrativeStatus?: AdministrativeStatus;
   status: string;
   notes: string | null;
-
   isPublished: boolean;
 }
 
@@ -43,6 +44,16 @@ const BIKE_IDENTIFIER_REGEX = /^B-\d+$/;
 
 function isValidBikeCode(code: string): boolean {
   return BIKE_IDENTIFIER_REGEX.test((code || '').trim());
+}
+
+function getEffectiveAdminStatus(equipment: Equipment): AdministrativeStatus {
+  if (equipment.administrativeStatus) {
+    return equipment.administrativeStatus;
+  }
+  if (equipment.status === 'inactive') {
+    return 'inactive';
+  }
+  return 'active';
 }
 
 export default function EquipmentsPage() {
@@ -62,9 +73,12 @@ export default function EquipmentsPage() {
 
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
+  const [adminStatusFilter, setAdminStatusFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
 
   const [type, setType] = useState('bike');
+  const [administrativeStatus, setAdministrativeStatus] =
+    useState<AdministrativeStatus>('active');
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [photoUrl, setPhotoUrl] = useState('');
@@ -77,8 +91,12 @@ export default function EquipmentsPage() {
   const [editName, setEditName] = useState('');
   const [editPhotoUrl, setEditPhotoUrl] = useState('');
   const [editPhotoPublicId, setEditPhotoPublicId] = useState('');
+  const [editPhotoReplaced, setEditPhotoReplaced] = useState(false);
+  const [editPhotoRemoved, setEditPhotoRemoved] = useState(false);
   const [editDescription, setEditDescription] = useState('');
   const [editNotes, setEditNotes] = useState('');
+  const [editAdminStatus, setEditAdminStatus] =
+    useState<AdministrativeStatus>('active');
   const [editStatus, setEditStatus] = useState('available');
   const realtimeTimerRef = useRef<number | null>(null);
 
@@ -170,11 +188,11 @@ export default function EquipmentsPage() {
 
       if (uploadedImage) {
         setEditPhotoUrl(uploadedImage.photoUrl);
-        setEditPhotoPublicId(
-          uploadedImage.photoPublicId,
-        );
+        setEditPhotoPublicId(uploadedImage.photoPublicId);
+        setEditPhotoReplaced(true);
+        setEditPhotoRemoved(false);
 
-        toast.success('Imagem carregada com sucesso!');
+        toast.success('Nova imagem carregada! Clique em "Salvar alterações" para aplicar.');
       }
     } catch (error: any) {
       toast.error(
@@ -185,6 +203,13 @@ export default function EquipmentsPage() {
       setUploadingImage(false);
       event.target.value = '';
     }
+  }
+
+  function handleRemoveEditImage() {
+    setEditPhotoUrl('');
+    setEditPhotoPublicId('');
+    setEditPhotoReplaced(false);
+    setEditPhotoRemoved(true);
   }
 
   async function handleCreateEquipment(event: FormEvent) {
@@ -204,8 +229,8 @@ export default function EquipmentsPage() {
         type,
         code: trimmedCode,
         name,
-        photoUrl,
-        photoPublicId,
+        administrativeStatus,
+        ...(photoUrl ? { photoUrl, photoPublicId } : {}),
         description,
         notes,
       });
@@ -217,6 +242,7 @@ export default function EquipmentsPage() {
       setDescription('');
       setNotes('');
       setType('bike');
+      setAdministrativeStatus('active');
 
       await loadEquipments();
 
@@ -230,16 +256,18 @@ export default function EquipmentsPage() {
   }
 
   function openEditModal(equipment: Equipment) {
+    const effectiveAdminStatus = getEffectiveAdminStatus(equipment);
     setEditingEquipment(equipment);
     setEditType(equipment.type);
     setEditCode(equipment.code);
     setEditName(equipment.name);
     setEditPhotoUrl(equipment.photoUrl || '');
-    setEditPhotoPublicId(
-      equipment.photoPublicId || '',
-    );
+    setEditPhotoPublicId('');
+    setEditPhotoReplaced(false);
+    setEditPhotoRemoved(false);
     setEditDescription(equipment.description || '');
     setEditNotes(equipment.notes || '');
+    setEditAdminStatus(effectiveAdminStatus);
     setEditStatus(equipment.status);
   }
 
@@ -250,8 +278,11 @@ export default function EquipmentsPage() {
     setEditName('');
     setEditPhotoUrl('');
     setEditPhotoPublicId('');
+    setEditPhotoReplaced(false);
+    setEditPhotoRemoved(false);
     setEditDescription('');
     setEditNotes('');
+    setEditAdminStatus('active');
     setEditStatus('available');
   }
 
@@ -272,20 +303,40 @@ export default function EquipmentsPage() {
     try {
       setSavingEdit(true);
 
-      await api.patch(`/equipments/${editingEquipment.id}`, {
+      const updatePayload: Record<string, any> = {
         type: editType,
         code: trimmedEditCode,
         name: editName,
-        photoUrl: editPhotoUrl,
-        photoPublicId: editPhotoPublicId,
         description: editDescription,
         notes: editNotes,
-      });
+      };
 
-      if (editStatus !== editingEquipment.status) {
-        await api.patch(`/equipments/${editingEquipment.id}/status`, {
-          status: editStatus,
-        });
+      // Só envia campos de imagem quando houve substituição real ou remoção explícita
+      if (editPhotoRemoved) {
+        updatePayload.removePhoto = true;
+      } else if (editPhotoReplaced && editPhotoUrl && editPhotoPublicId) {
+        updatePayload.photoUrl = editPhotoUrl;
+        updatePayload.photoPublicId = editPhotoPublicId;
+      }
+
+      await api.patch(`/equipments/${editingEquipment.id}`, updatePayload);
+
+      const prevAdminStatus = getEffectiveAdminStatus(editingEquipment);
+      const adminChanged = editAdminStatus !== prevAdminStatus;
+      const opChanged = editStatus !== editingEquipment.status;
+
+      if (adminChanged || opChanged) {
+        const statusPayload: Record<string, string> = {};
+        if (adminChanged) {
+          statusPayload.administrativeStatus = editAdminStatus;
+        }
+        if (opChanged) {
+          statusPayload.status = editStatus;
+        }
+        await api.patch(
+          `/equipments/${editingEquipment.id}/status`,
+          statusPayload,
+        );
       }
 
       await loadEquipments();
@@ -307,9 +358,7 @@ export default function EquipmentsPage() {
     try {
       await api.patch(`/equipments/${id}/publish`);
 
-      toast.success(
-        'Bicicleta publicada com sucesso!',
-      );
+      toast.success('Bicicleta publicada com sucesso!');
 
       await loadEquipments();
     } catch (error: any) {
@@ -324,9 +373,7 @@ export default function EquipmentsPage() {
     try {
       await api.patch(`/equipments/${id}/unpublish`);
 
-      toast.success(
-        'Publicação cancelada com sucesso!',
-      );
+      toast.success('Publicação cancelada com sucesso!');
 
       await loadEquipments();
     } catch (error: any) {
@@ -344,6 +391,23 @@ export default function EquipmentsPage() {
     );
   }, [equipments]);
 
+  const inventorySummary = useMemo(() => {
+    const active = equipments.filter(
+      (e) => getEffectiveAdminStatus(e) === 'active',
+    ).length;
+    const inStorage = equipments.filter(
+      (e) => getEffectiveAdminStatus(e) === 'in_storage',
+    ).length;
+    const internalUse = equipments.filter(
+      (e) => getEffectiveAdminStatus(e) === 'internal_use',
+    ).length;
+    const inactive = equipments.filter(
+      (e) => getEffectiveAdminStatus(e) === 'inactive',
+    ).length;
+
+    return { active, inStorage, internalUse, inactive };
+  }, [equipments]);
+
   const filteredEquipments = useMemo(() => {
     return equipments.filter((equipment) => {
       const searchText = `${equipment.code} ${equipment.name} ${
@@ -355,12 +419,21 @@ export default function EquipmentsPage() {
       const matchesType =
         typeFilter === 'all' || equipment.type === typeFilter;
 
+      const matchesAdminStatus =
+        adminStatusFilter === 'all' ||
+        getEffectiveAdminStatus(equipment) === adminStatusFilter;
+
       const matchesStatus =
         statusFilter === 'all' || equipment.status === statusFilter;
 
-      return matchesSearch && matchesType && matchesStatus;
+      return (
+        matchesSearch &&
+        matchesType &&
+        matchesAdminStatus &&
+        matchesStatus
+      );
     });
-  }, [equipments, search, typeFilter, statusFilter]);
+  }, [equipments, search, typeFilter, adminStatusFilter, statusFilter]);
 
   function getQrValue(equipment: Equipment) {
     return `${window.location.origin}/public/equipment/${equipment.id}`;
@@ -401,7 +474,11 @@ export default function EquipmentsPage() {
         Código: equipment.code,
         Nome: equipment.name,
         Tipo: translateType(equipment.type),
-        Status: translateStatus(equipment.status),
+        EstadoAdministrativo: translateAdminStatus(
+          getEffectiveAdminStatus(equipment),
+        ),
+        CondicaoOperacional: translateStatus(equipment.status),
+        Publicado: equipment.isPublished ? 'Sim' : 'Não',
         Foto: equipment.photoUrl || '',
         Descrição: equipment.description || '',
         Observações: equipment.notes || '',
@@ -438,7 +515,7 @@ export default function EquipmentsPage() {
   return (
     <DashboardLayout>
       <div>
-        <div className="mb-8 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+        <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-center gap-3">
             <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-green-600 text-white shadow-lg shadow-green-950/20">
               <Bike size={24} />
@@ -450,7 +527,7 @@ export default function EquipmentsPage() {
               </h1>
 
               <p className="mt-1 text-slate-500">
-                Cadastre, edite e acompanhe bicicletas, capacetes, travas e chaves.
+                Cadastre, edite e gerencie estados administrativos, publicação e condição operacional.
               </p>
             </div>
           </div>
@@ -472,6 +549,93 @@ export default function EquipmentsPage() {
               Atualizar
             </button>
           </div>
+        </div>
+
+        {/* Resumo rápido de estados administrativos */}
+        <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <button
+            type="button"
+            onClick={() =>
+              setAdminStatusFilter(
+                adminStatusFilter === 'active' ? 'all' : 'active',
+              )
+            }
+            className={`rounded-2xl border p-4 text-left transition ${
+              adminStatusFilter === 'active'
+                ? 'border-emerald-500 bg-emerald-50'
+                : 'border-slate-200 bg-white hover:bg-slate-50'
+            }`}
+          >
+            <p className="text-xs font-black uppercase text-emerald-700">
+              Ativos
+            </p>
+            <p className="mt-1 text-2xl font-black text-slate-900">
+              {inventorySummary.active}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              setAdminStatusFilter(
+                adminStatusFilter === 'in_storage' ? 'all' : 'in_storage',
+              )
+            }
+            className={`rounded-2xl border p-4 text-left transition ${
+              adminStatusFilter === 'in_storage'
+                ? 'border-amber-500 bg-amber-50'
+                : 'border-slate-200 bg-white hover:bg-slate-50'
+            }`}
+          >
+            <p className="text-xs font-black uppercase text-amber-700">
+              Em depósito
+            </p>
+            <p className="mt-1 text-2xl font-black text-slate-900">
+              {inventorySummary.inStorage}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              setAdminStatusFilter(
+                adminStatusFilter === 'internal_use' ? 'all' : 'internal_use',
+              )
+            }
+            className={`rounded-2xl border p-4 text-left transition ${
+              adminStatusFilter === 'internal_use'
+                ? 'border-purple-500 bg-purple-50'
+                : 'border-slate-200 bg-white hover:bg-slate-50'
+            }`}
+          >
+            <p className="text-xs font-black uppercase text-purple-700">
+              Uso interno
+            </p>
+            <p className="mt-1 text-2xl font-black text-slate-900">
+              {inventorySummary.internalUse}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              setAdminStatusFilter(
+                adminStatusFilter === 'inactive' ? 'all' : 'inactive',
+              )
+            }
+            className={`rounded-2xl border p-4 text-left transition ${
+              adminStatusFilter === 'inactive'
+                ? 'border-slate-500 bg-slate-100'
+                : 'border-slate-200 bg-white hover:bg-slate-50'
+            }`}
+          >
+            <p className="text-xs font-black uppercase text-slate-600">
+              Inativos (legado)
+            </p>
+            <p className="mt-1 text-2xl font-black text-slate-900">
+              {inventorySummary.inactive}
+            </p>
+          </button>
         </div>
 
         {incompatibleBikes.length > 0 && (
@@ -507,7 +671,7 @@ export default function EquipmentsPage() {
             </h2>
           </div>
 
-          <div className="grid gap-5 lg:grid-cols-3">
+          <div className="grid gap-5 lg:grid-cols-4">
             <label className="flex flex-col gap-2">
               <span className="text-sm font-bold text-slate-700">
                 Tipo
@@ -527,6 +691,24 @@ export default function EquipmentsPage() {
 
             <label className="flex flex-col gap-2">
               <span className="text-sm font-bold text-slate-700">
+                Estado administrativo
+              </span>
+
+              <select
+                value={administrativeStatus}
+                onChange={(e) =>
+                  setAdministrativeStatus(e.target.value as AdministrativeStatus)
+                }
+                className="h-12 rounded-xl border border-slate-200 bg-white px-4 text-sm outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
+              >
+                <option value="active">Ativo (para empréstimo)</option>
+                <option value="in_storage">Em depósito (armazenado)</option>
+                <option value="internal_use">Uso interno (equipe PEDAL)</option>
+              </select>
+            </label>
+
+            <label className="flex flex-col gap-2">
+              <span className="text-sm font-bold text-slate-700">
                 Código {type === 'bike' ? '(Padrão B-01, B-13...)' : ''}
               </span>
 
@@ -539,7 +721,7 @@ export default function EquipmentsPage() {
               />
               {type === 'bike' && (
                 <span className="text-xs font-semibold text-slate-500">
-                  Obrigatório iniciar por <strong>B-</strong> seguido de números (ex: B-01, B-60, B-125).
+                  Obrigatório iniciar por <strong>B-</strong> seguido de números.
                 </span>
               )}
             </label>
@@ -565,19 +747,35 @@ export default function EquipmentsPage() {
                 Foto do equipamento
               </span>
 
-              <label className="flex h-12 cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold text-slate-700 transition hover:bg-slate-50">
-                <Upload size={18} />
+              <div className="flex gap-2">
+                <label className="flex h-12 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold text-slate-700 transition hover:bg-slate-50">
+                  <Upload size={18} />
 
-                {uploadingImage ? 'Carregando imagem...' : 'Escolher imagem'}
+                  {uploadingImage ? 'Carregando imagem...' : 'Escolher imagem'}
 
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={handleUploadImage}
-                  disabled={uploadingImage}
-                  className="hidden"
-                />
-              </label>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleUploadImage}
+                    disabled={uploadingImage}
+                    className="hidden"
+                  />
+                </label>
+
+                {photoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPhotoUrl('');
+                      setPhotoPublicId('');
+                    }}
+                    className="inline-flex h-12 items-center gap-1.5 rounded-xl bg-red-50 px-4 text-sm font-bold text-red-700 transition hover:bg-red-100"
+                  >
+                    <Trash2 size={16} />
+                    Remover
+                  </button>
+                )}
+              </div>
 
               {photoUrl && (
                 <p className="break-all text-xs font-semibold text-green-700">
@@ -593,19 +791,22 @@ export default function EquipmentsPage() {
                   onClick={() => setSelectedPhotoUrl(photoUrl)}
                   className="block w-full"
                 >
-                  <img
-                    src={photoUrl}
+                  <EquipmentImage
+                    photoUrl={photoUrl}
                     alt="Pré-visualização"
-                    className="h-36 w-full rounded-xl object-cover"
+                    equipmentType={type}
+                    useOriginal
+                    containerClassName="h-36 w-full rounded-xl"
+                    showAdminRetryHint
                   />
                 </button>
               ) : (
-                <div className="flex h-36 flex-col items-center justify-center text-slate-400">
-                  <ImageIcon size={32} />
-                  <p className="mt-2 text-sm font-semibold">
-                    Pré-visualização da foto
-                  </p>
-                </div>
+                <EquipmentImage
+                  photoUrl={null}
+                  alt="Sem foto"
+                  equipmentType={type}
+                  containerClassName="h-36 w-full rounded-xl"
+                />
               )}
             </div>
           </div>
@@ -647,7 +848,7 @@ export default function EquipmentsPage() {
           </button>
         </form>
 
-        <div className="mb-6 grid gap-4 rounded-3xl bg-white p-5 shadow-lg shadow-slate-200/60 lg:grid-cols-4">
+        <div className="mb-6 grid gap-4 rounded-3xl bg-white p-5 shadow-lg shadow-slate-200/60 lg:grid-cols-5">
           <div className="relative lg:col-span-2">
             <Search
               size={18}
@@ -675,11 +876,23 @@ export default function EquipmentsPage() {
           </select>
 
           <select
+            value={adminStatusFilter}
+            onChange={(e) => setAdminStatusFilter(e.target.value)}
+            className="h-12 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
+          >
+            <option value="all">Todos os estados adm.</option>
+            <option value="active">Ativo</option>
+            <option value="in_storage">Em depósito</option>
+            <option value="internal_use">Uso interno</option>
+            <option value="inactive">Inativo (legado)</option>
+          </select>
+
+          <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
             className="h-12 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
           >
-            <option value="all">Todos os status</option>
+            <option value="all">Todas as condições</option>
             <option value="available">Disponíveis</option>
             <option value="loaned">Emprestados</option>
             <option value="maintenance">Manutenção</option>
@@ -720,15 +933,15 @@ export default function EquipmentsPage() {
                     </th>
 
                     <th className="px-6 py-4 text-left text-xs font-black uppercase tracking-wide text-slate-500">
-                      Status
+                      Estado adm.
+                    </th>
+
+                    <th className="px-6 py-4 text-left text-xs font-black uppercase tracking-wide text-slate-500">
+                      Condição
                     </th>
 
                     <th className="px-6 py-4 text-left text-xs font-black uppercase tracking-wide text-slate-500">
                       Publicação
-                    </th>
-
-                    <th className="px-6 py-4 text-left text-xs font-black uppercase tracking-wide text-slate-500">
-                      Descrição
                     </th>
 
                     <th className="px-6 py-4 text-left text-xs font-black uppercase tracking-wide text-slate-500">
@@ -738,98 +951,114 @@ export default function EquipmentsPage() {
                 </thead>
 
                 <tbody className="divide-y divide-slate-100">
-                  {filteredEquipments.map((equipment) => (
-                    <tr
-                      key={equipment.id}
-                      className="transition hover:bg-slate-50"
-                    >
-                      <td className="px-6 py-5">
-                        {equipment.photoUrl ? (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setSelectedPhotoUrl(equipment.photoUrl)
-                            }
-                          >
-                            <img
-                              src={getThumbnailUrl(
-                                equipment.photoUrl,
-                                160,
-                                112,
-                              )}
-                              alt={equipment.name}
-                              loading="lazy"
-                              decoding="async"
-                              className="h-14 w-20 rounded-xl object-cover transition hover:scale-105"
-                            />
-                          </button>
-                        ) : (
-                          <div className="flex h-14 w-20 items-center justify-center rounded-xl bg-slate-100 text-slate-400">
-                            <ImageIcon size={22} />
-                          </div>
-                        )}
-                      </td>
+                  {filteredEquipments.map((equipment) => {
+                    const effAdminStatus = getEffectiveAdminStatus(equipment);
+                    const canPublish =
+                      equipment.type === 'bike' &&
+                      effAdminStatus === 'active' &&
+                      equipment.status === 'available';
 
-                      <td className="px-6 py-5">
-                        <div className="flex flex-col items-start gap-1">
-                          <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-black text-slate-700">
-                            {equipment.code}
-                          </span>
-                          {equipment.type === 'bike' &&
-                            !isValidBikeCode(equipment.code) && (
-                              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
-                                Fora do padrão B-
-                              </span>
-                            )}
-                        </div>
-                      </td>
-
-                      <td className="px-6 py-5 font-bold text-slate-900">
-                        {equipment.name}
-                      </td>
-
-                      <td className="px-6 py-5 text-sm text-slate-600">
-                        {translateType(equipment.type)}
-                      </td>
-
-                      <td className="px-6 py-5">
-                        <StatusBadge status={equipment.status} />
-                      </td>
-
-                      <td className="px-6 py-5">
-                        {equipment.type === 'bike' ? (
-                          equipment.isPublished ? (
-                            <span className="rounded-full bg-green-100 px-3 py-1 text-xs font-black text-green-700">
-                              Publicada
-                            </span>
+                    return (
+                      <tr
+                        key={equipment.id}
+                        className="transition hover:bg-slate-50"
+                      >
+                        <td className="px-6 py-5">
+                          {equipment.photoUrl ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSelectedPhotoUrl(equipment.photoUrl)
+                              }
+                            >
+                              <EquipmentImage
+                                photoUrl={equipment.photoUrl}
+                                alt={equipment.name}
+                                equipmentType={equipment.type}
+                                thumbnailWidth={160}
+                                thumbnailHeight={112}
+                                containerClassName="h-14 w-20 rounded-xl transition hover:scale-105"
+                                compact
+                                showAdminRetryHint
+                              />
+                            </button>
                           ) : (
-                            <span className="rounded-full bg-slate-200 px-3 py-1 text-xs font-black text-slate-700">
-                              Não publicada
+                            <EquipmentImage
+                              photoUrl={null}
+                              alt={equipment.name}
+                              equipmentType={equipment.type}
+                              containerClassName="h-14 w-20 rounded-xl"
+                              compact
+                            />
+                          )}
+                        </td>
+
+                        <td className="px-6 py-5">
+                          <div className="flex flex-col items-start gap-1">
+                            <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-black text-slate-700">
+                              {equipment.code}
                             </span>
-                          )
-                        ) : (
-                          '-'
-                        )}
-                      </td>
+                            {equipment.type === 'bike' &&
+                              !isValidBikeCode(equipment.code) && (
+                                <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                                  Fora do padrão B-
+                                </span>
+                              )}
+                          </div>
+                        </td>
 
-                      <td className="px-6 py-5 text-sm text-slate-600">
-                        {equipment.description || 'Sem descrição'}
-                      </td>
+                        <td className="px-6 py-5">
+                          <p className="font-bold text-slate-900">
+                            {equipment.name}
+                          </p>
+                          {equipment.description && (
+                            <p className="mt-0.5 line-clamp-1 max-w-xs text-xs text-slate-500">
+                              {equipment.description}
+                            </p>
+                          )}
+                        </td>
 
-                      <td className="px-6 py-5">
-                        <div className="flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(equipment)}
-                            className="flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white transition hover:bg-blue-700"
-                          >
-                            <Edit size={16} />
-                            Editar
-                          </button>
+                        <td className="px-6 py-5 text-sm text-slate-600">
+                          {translateType(equipment.type)}
+                        </td>
 
-                          {equipment.type === 'bike' &&
-                            equipment.status === 'available' && (
-                              equipment.isPublished ? (
+                        <td className="px-6 py-5">
+                          <AdminStatusBadge status={effAdminStatus} />
+                        </td>
+
+                        <td className="px-6 py-5">
+                          <StatusBadge status={equipment.status} />
+                        </td>
+
+                        <td className="px-6 py-5">
+                          {equipment.type === 'bike' ? (
+                            equipment.isPublished ? (
+                              <span className="rounded-full bg-green-100 px-3 py-1 text-xs font-black text-green-700">
+                                Publicada
+                              </span>
+                            ) : (
+                              <span className="rounded-full bg-slate-200 px-3 py-1 text-xs font-black text-slate-700">
+                                Não publicada
+                              </span>
+                            )
+                          ) : (
+                            '-'
+                          )}
+                        </td>
+
+                        <td className="px-6 py-5">
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(equipment)}
+                              className="flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white transition hover:bg-blue-700"
+                            >
+                              <Edit size={16} />
+                              Editar
+                            </button>
+
+                            {canPublish &&
+                              (equipment.isPublished ? (
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -849,21 +1078,21 @@ export default function EquipmentsPage() {
                                 >
                                   Publicar
                                 </button>
-                              )
-                            )}
+                              ))}
 
-                          <button
-                            type="button"
-                            onClick={() => openQrModal(equipment)}
-                            className="flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2 text-sm font-bold text-white transition hover:bg-slate-800"
-                          >
-                            <QrCode size={16} />
-                            Ver QR
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                            <button
+                              type="button"
+                              onClick={() => openQrModal(equipment)}
+                              className="flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2 text-sm font-bold text-white transition hover:bg-slate-800"
+                            >
+                              <QrCode size={16} />
+                              Ver QR
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -883,7 +1112,7 @@ export default function EquipmentsPage() {
                   </h2>
 
                   <p className="mt-1 text-sm text-slate-500">
-                    Atualize os dados, foto e status do equipamento.
+                    Atualize os dados, foto, estado administrativo e condição operacional.
                   </p>
                 </div>
 
@@ -916,7 +1145,30 @@ export default function EquipmentsPage() {
 
                 <label className="flex flex-col gap-2">
                   <span className="text-sm font-bold text-slate-700">
-                    Status
+                    Estado administrativo
+                  </span>
+
+                  <select
+                    value={editAdminStatus}
+                    onChange={(e) =>
+                      setEditAdminStatus(
+                        e.target.value as AdministrativeStatus,
+                      )
+                    }
+                    className="h-12 rounded-xl border border-slate-200 bg-white px-4 text-sm outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
+                  >
+                    <option value="active">Ativo (elegível para empréstimo)</option>
+                    <option value="in_storage">Em depósito (armazenado)</option>
+                    <option value="internal_use">Uso interno (equipe PEDAL)</option>
+                    {getEffectiveAdminStatus(editingEquipment) === 'inactive' && (
+                      <option value="inactive">Inativo (legado / desativado)</option>
+                    )}
+                  </select>
+                </label>
+
+                <label className="flex flex-col gap-2">
+                  <span className="text-sm font-bold text-slate-700">
+                    Condição operacional
                   </span>
 
                   <select
@@ -929,7 +1181,9 @@ export default function EquipmentsPage() {
                     <option value="maintenance">Manutenção</option>
                     <option value="lost">Perdido</option>
                     <option value="damaged">Danificado</option>
-                    <option value="inactive">Inativo</option>
+                    {editingEquipment.status === 'inactive' && (
+                      <option value="inactive">Inativo (legado)</option>
+                    )}
                   </select>
                 </label>
 
@@ -945,14 +1199,9 @@ export default function EquipmentsPage() {
                     required
                     className="h-12 rounded-xl border border-slate-200 px-4 text-sm outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
                   />
-                  {editType === 'bike' && (
-                    <span className="text-xs font-semibold text-slate-500">
-                      Obrigatório iniciar por <strong>B-</strong> seguido de números (ex: B-01, B-60, B-125).
-                    </span>
-                  )}
                 </label>
 
-                <label className="flex flex-col gap-2">
+                <label className="flex flex-col gap-2 md:col-span-2">
                   <span className="text-sm font-bold text-slate-700">
                     Nome
                   </span>
@@ -966,31 +1215,69 @@ export default function EquipmentsPage() {
                 </label>
               </div>
 
+              {(editAdminStatus !== 'active' ||
+                ['maintenance', 'lost', 'damaged', 'inactive'].includes(
+                  editStatus,
+                )) &&
+                editingEquipment.isPublished && (
+                  <div className="mt-4 flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-xs font-semibold text-amber-900">
+                    <AlertTriangle
+                      size={16}
+                      className="mt-0.5 shrink-0 text-amber-600"
+                    />
+                    <p>
+                      Ao salvar este estado restritivo, a publicação da bicicleta no
+                      catálogo dos estudantes será removida automaticamente.
+                    </p>
+                  </div>
+                )}
+
               <div className="mt-5 grid gap-5 md:grid-cols-2">
                 <div className="flex flex-col gap-2">
                   <span className="text-sm font-bold text-slate-700">
                     Foto do equipamento
                   </span>
 
-                  <label className="flex h-12 cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold text-slate-700 transition hover:bg-slate-50">
-                    <Upload size={18} />
+                  <div className="flex gap-2">
+                    <label className="flex h-12 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold text-slate-700 transition hover:bg-slate-50">
+                      <Upload size={18} />
 
-                    {uploadingImage ? 'Carregando...' : 'Trocar imagem'}
+                      {uploadingImage ? 'Carregando...' : 'Trocar imagem'}
 
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={handleUploadEditImage}
-                      disabled={uploadingImage}
-                      className="hidden"
-                    />
-                  </label>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleUploadEditImage}
+                        disabled={uploadingImage}
+                        className="hidden"
+                      />
+                    </label>
 
-                  {editPhotoUrl && (
-                    <p className="break-all text-xs font-semibold text-green-700">
-                      Imagem selecionada.
+                    {editPhotoUrl && (
+                      <button
+                        type="button"
+                        onClick={handleRemoveEditImage}
+                        className="inline-flex h-12 items-center gap-1.5 rounded-xl bg-red-50 px-4 text-sm font-bold text-red-700 transition hover:bg-red-100"
+                      >
+                        <Trash2 size={16} />
+                        Remover
+                      </button>
+                    )}
+                  </div>
+
+                  {editPhotoReplaced ? (
+                    <p className="text-xs font-semibold text-green-700">
+                      Nova imagem pronta para substituir a anterior ao salvar.
                     </p>
-                  )}
+                  ) : editPhotoRemoved ? (
+                    <p className="text-xs font-semibold text-amber-700">
+                      A imagem atual será removida ao salvar.
+                    </p>
+                  ) : editPhotoUrl ? (
+                    <p className="text-xs font-semibold text-slate-500">
+                      A imagem atual será preservada automaticamente ao salvar outros campos.
+                    </p>
+                  ) : null}
                 </div>
 
                 <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-4">
@@ -1000,19 +1287,22 @@ export default function EquipmentsPage() {
                       onClick={() => setSelectedPhotoUrl(editPhotoUrl)}
                       className="block w-full"
                     >
-                      <img
-                        src={editPhotoUrl}
+                      <EquipmentImage
+                        photoUrl={editPhotoUrl}
                         alt="Pré-visualização"
-                        className="h-40 w-full rounded-xl object-cover"
+                        equipmentType={editType}
+                        useOriginal
+                        containerClassName="h-40 w-full rounded-xl"
+                        showAdminRetryHint
                       />
                     </button>
                   ) : (
-                    <div className="flex h-40 flex-col items-center justify-center text-slate-400">
-                      <ImageIcon size={32} />
-                      <p className="mt-2 text-sm font-semibold">
-                        Sem foto
-                      </p>
-                    </div>
+                    <EquipmentImage
+                      photoUrl={null}
+                      alt="Sem foto"
+                      equipmentType={editType}
+                      containerClassName="h-40 w-full rounded-xl"
+                    />
                   )}
                 </div>
               </div>
@@ -1126,21 +1416,43 @@ export default function EquipmentsPage() {
               <button
                 type="button"
                 onClick={() => setSelectedPhotoUrl(null)}
-                className="absolute -right-3 -top-3 rounded-full bg-white p-2 text-slate-700 shadow-lg transition hover:bg-slate-100"
+                className="absolute -right-3 -top-3 z-10 rounded-full bg-white p-2 text-slate-700 shadow-lg transition hover:bg-slate-100"
               >
                 <X size={22} />
               </button>
 
-              <img
-                src={selectedPhotoUrl}
+              <EquipmentImage
+                photoUrl={selectedPhotoUrl}
                 alt="Foto ampliada"
-                className="max-h-[90vh] max-w-full rounded-3xl object-contain shadow-2xl"
+                useOriginal
+                containerClassName="min-h-[280px] min-w-[320px] max-h-[90vh] max-w-full rounded-3xl bg-white shadow-2xl"
+                className="max-h-[90vh] max-w-full rounded-3xl object-contain"
+                showAdminRetryHint
               />
             </div>
           </div>
         )}
       </div>
     </DashboardLayout>
+  );
+}
+
+function AdminStatusBadge({ status }: { status: AdministrativeStatus }) {
+  const classes: Record<AdministrativeStatus, string> = {
+    active: 'bg-emerald-100 text-emerald-700',
+    in_storage: 'bg-amber-100 text-amber-800',
+    internal_use: 'bg-purple-100 text-purple-700',
+    inactive: 'bg-slate-200 text-slate-700',
+  };
+
+  return (
+    <span
+      className={`rounded-full px-3 py-1 text-xs font-black ${
+        classes[status] || 'bg-slate-100 text-slate-700'
+      }`}
+    >
+      {translateAdminStatus(status)}
+    </span>
   );
 }
 
@@ -1174,6 +1486,17 @@ function translateType(type: string) {
   };
 
   return map[type] || type;
+}
+
+function translateAdminStatus(status: AdministrativeStatus) {
+  const map: Record<AdministrativeStatus, string> = {
+    active: 'Ativo',
+    in_storage: 'Em depósito',
+    internal_use: 'Uso interno',
+    inactive: 'Inativo',
+  };
+
+  return map[status] || status;
 }
 
 function translateStatus(status: string) {

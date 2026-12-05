@@ -102,6 +102,7 @@ export class MaintenanceService {
     });
 
     equipment.status = EquipmentStatus.MAINTENANCE;
+    equipment.isPublished = false;
 
     await this.equipmentsRepository.save(equipment);
 

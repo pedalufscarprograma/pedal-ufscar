@@ -6,6 +6,7 @@ import { LessThan, Repository } from 'typeorm';
 import { User, UserStatus } from '../users/entities/user.entity';
 import {
   Equipment,
+  EquipmentAdministrativeStatus,
   EquipmentStatus,
   EquipmentType,
 } from '../equipments/entities/equipment.entity';
@@ -100,6 +101,12 @@ export class DashboardService {
           e.available_bikes AS "availableBikes",
           e.loaned_bikes AS "loanedBikes",
           e.maintenance_bikes AS "maintenanceBikes",
+          e.in_storage_equipments AS "inStorageEquipments",
+          e.internal_use_equipments AS "internalUseEquipments",
+          e.inactive_equipments AS "inactiveEquipments",
+          e.in_storage_bikes AS "inStorageBikes",
+          e.internal_use_bikes AS "internalUseBikes",
+          e.inactive_bikes AS "inactiveBikes",
           l.total_loans AS "totalLoans",
           l.active_loans AS "activeLoans",
           l.returned_loans AS "returnedLoans",
@@ -116,9 +123,15 @@ export class DashboardService {
           (SELECT
             COUNT(*)::int AS total_equipments,
             COUNT(*) FILTER (WHERE type = 'bike')::int AS total_bikes,
-            COUNT(*) FILTER (WHERE type = 'bike' AND status = 'available')::int AS available_bikes,
+            COUNT(*) FILTER (WHERE type = 'bike' AND administrative_status = 'active' AND status = 'available')::int AS available_bikes,
             COUNT(*) FILTER (WHERE type = 'bike' AND status = 'loaned')::int AS loaned_bikes,
-            COUNT(*) FILTER (WHERE type = 'bike' AND status = 'maintenance')::int AS maintenance_bikes
+            COUNT(*) FILTER (WHERE type = 'bike' AND status = 'maintenance')::int AS maintenance_bikes,
+            COUNT(*) FILTER (WHERE administrative_status = 'in_storage')::int AS in_storage_equipments,
+            COUNT(*) FILTER (WHERE administrative_status = 'internal_use')::int AS internal_use_equipments,
+            COUNT(*) FILTER (WHERE administrative_status = 'inactive')::int AS inactive_equipments,
+            COUNT(*) FILTER (WHERE type = 'bike' AND administrative_status = 'in_storage')::int AS in_storage_bikes,
+            COUNT(*) FILTER (WHERE type = 'bike' AND administrative_status = 'internal_use')::int AS internal_use_bikes,
+            COUNT(*) FILTER (WHERE type = 'bike' AND administrative_status = 'inactive')::int AS inactive_bikes
            FROM equipments) e,
           (SELECT
             COUNT(*)::int AS total_loans,
@@ -147,6 +160,12 @@ export class DashboardService {
           availableBikes: Number(row.availableBikes || 0),
           loanedBikes: Number(row.loanedBikes || 0),
           maintenanceBikes: Number(row.maintenanceBikes || 0),
+          inStorage: Number(row.inStorageEquipments || 0),
+          internalUse: Number(row.internalUseEquipments || 0),
+          inactive: Number(row.inactiveEquipments || 0),
+          inStorageBikes: Number(row.inStorageBikes || 0),
+          internalUseBikes: Number(row.internalUseBikes || 0),
+          inactiveBikes: Number(row.inactiveBikes || 0),
         },
         loans: {
           total: Number(row.totalLoans || 0),
@@ -200,6 +219,7 @@ export class DashboardService {
       this.equipmentsRepository.count({
         where: {
           type: EquipmentType.BIKE,
+          administrativeStatus: EquipmentAdministrativeStatus.ACTIVE,
           status: EquipmentStatus.AVAILABLE,
         },
       }),

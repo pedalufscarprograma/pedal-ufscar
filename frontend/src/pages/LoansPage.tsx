@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 
 import { api } from '../api/api';
+import { EquipmentImage } from '../components/EquipmentImage';
 import { DashboardLayout } from '../layouts/DashboardLayout';
 import { socket } from '../realtime/socket';
 import { getThumbnailUrl } from '../utils/cloudinaryImage';
@@ -46,6 +47,7 @@ interface Equipment {
   name: string;
   type: string;
   status: string;
+  administrativeStatus?: string;
   photoUrl: string | null;
 }
 
@@ -129,11 +131,15 @@ export default function LoansPage() {
     [approvedUsers, userId],
   );
 
+  const isEligibleForLoan = (equipment: Equipment) =>
+    (equipment.administrativeStatus || 'active') === 'active' &&
+    equipment.status === 'available';
+
   const availableBikes = useMemo(
     () =>
       equipments.filter(
         (equipment) =>
-          equipment.type === 'bike' && equipment.status === 'available',
+          equipment.type === 'bike' && isEligibleForLoan(equipment),
       ),
     [equipments],
   );
@@ -142,7 +148,7 @@ export default function LoansPage() {
     () =>
       equipments.filter(
         (equipment) =>
-          equipment.type === 'helmet' && equipment.status === 'available',
+          equipment.type === 'helmet' && isEligibleForLoan(equipment),
       ),
     [equipments],
   );
@@ -151,7 +157,7 @@ export default function LoansPage() {
     () =>
       equipments.filter(
         (equipment) =>
-          equipment.type === 'lock' && equipment.status === 'available',
+          equipment.type === 'lock' && isEligibleForLoan(equipment),
       ),
     [equipments],
   );
@@ -1005,28 +1011,23 @@ export default function LoansPage() {
 
                       <td className="px-6 py-5">
                         <div className="flex items-center gap-3">
-                          {loan.equipment?.photoUrl ? (
-                            
-                            <img
-                              src={getThumbnailUrl(
-                                loan.equipment.photoUrl,
-                                192,
-                                160,
-                              )}
-                              alt={loan.equipment.name}
-                              loading="lazy"
-                              decoding="async"
-                              onClick={() =>
-                                setSelectedImage(loan.equipment.photoUrl)
-                              }
-                              className="h-20 w-24 cursor-pointer rounded-2xl object-cover transition hover:scale-105"
+                          <div
+                            onClick={() =>
+                              loan.equipment?.photoUrl &&
+                              setSelectedImage(loan.equipment.photoUrl)
+                            }
+                            className={loan.equipment?.photoUrl ? 'cursor-pointer' : ''}
+                          >
+                            <EquipmentImage
+                              photoUrl={loan.equipment?.photoUrl}
+                              alt={loan.equipment?.name || 'Bicicleta'}
+                              equipmentType={loan.equipment?.type || 'bike'}
+                              thumbnailWidth={192}
+                              thumbnailHeight={160}
+                              compact
+                              containerClassName="h-20 w-24 rounded-2xl transition hover:scale-105"
                             />
-                            
-                          ) : (
-                            <div className="flex h-12 w-16 items-center justify-center rounded-2xl bg-slate-100 text-slate-400">
-                              <Bike size={22} />
-                            </div>
-                          )}
+                          </div>
 
                           <div>
                             <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-black text-slate-700">

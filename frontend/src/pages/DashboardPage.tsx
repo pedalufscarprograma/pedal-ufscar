@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import {
+  Archive,
   Bike,
+  Briefcase,
   CheckCircle2,
   Clock3,
   Users,
@@ -39,6 +41,12 @@ interface DashboardStats {
     availableBikes: number;
     loanedBikes: number;
     maintenanceBikes: number;
+    inStorage?: number;
+    internalUse?: number;
+    inactive?: number;
+    inStorageBikes?: number;
+    internalUseBikes?: number;
+    inactiveBikes?: number;
   };
 
   loans: {
@@ -135,6 +143,14 @@ export default function DashboardPage() {
     {
       name: 'Manutenção',
       value: stats?.equipments.maintenanceBikes || 0,
+    },
+    {
+      name: 'Depósito',
+      value: stats?.equipments.inStorageBikes || 0,
+    },
+    {
+      name: 'Uso interno',
+      value: stats?.equipments.internalUseBikes || 0,
     },
   ];
 
@@ -264,6 +280,22 @@ export default function DashboardPage() {
           />
 
           <StatCard
+            title="Em depósito"
+            value={stats?.equipments.inStorage || 0}
+            subtitle={`${stats?.equipments.inStorageBikes || 0} bicicleta(s) guardada(s)`}
+            icon={<Archive size={28} />}
+            color="amber"
+          />
+
+          <StatCard
+            title="Uso interno"
+            value={stats?.equipments.internalUse || 0}
+            subtitle={`${stats?.equipments.internalUseBikes || 0} bicicleta(s) da equipe`}
+            icon={<Briefcase size={28} />}
+            color="indigo"
+          />
+
+          <StatCard
             title="Manutenções"
             value={stats?.maintenance.total || 0}
             subtitle={`${stats?.maintenance.active || 0} em andamento`}
@@ -316,7 +348,7 @@ export default function DashboardPage() {
                   {equipmentChartData.map((_, index) => (
                     <Cell
                       key={index}
-                      fill={['#16a34a', '#4f46e5', '#f97316'][index]}
+                      fill={['#16a34a', '#4f46e5', '#f97316', '#d97706', '#7c3aed'][index]}
                     />
                   ))}
                 </Bar>

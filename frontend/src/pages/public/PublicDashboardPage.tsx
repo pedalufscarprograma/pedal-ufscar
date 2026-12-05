@@ -9,6 +9,7 @@ import { socket } from '../../realtime/socket';
 import {
   Bell,
   Bike,
+  CalendarDays,
   Camera,
   CheckCheck,
   ClipboardList,
@@ -27,7 +28,15 @@ import {
 } from 'lucide-react';
 
 import { api } from '../../api/api';
+import { EquipmentImage } from '../../components/EquipmentImage';
+import { StudentOperatingHoursCalendar } from '../../components/StudentOperatingHoursCalendar';
 import { getThumbnailUrl } from '../../utils/cloudinaryImage';
+import {
+  extractSortedPeriods,
+  formatTimePtBr,
+  getSaoPauloParts,
+  type OperatingHourDay,
+} from '../../utils/operatingHours';
 
 interface User {
   id: string;
@@ -45,6 +54,7 @@ interface Equipment {
   name: string;
   type: string;
   status: string;
+  administrativeStatus?: string;
   description: string | null;
   photoUrl: string | null;
   isPublished: boolean;
@@ -102,15 +112,11 @@ interface LostReport {
   };
 }
 
-interface OperatingHour {
-  dayOfWeek: number;
-  isOpen: boolean;
-  openTime: string | null;
-  closeTime: string | null;
-}
+type OperatingHour = OperatingHourDay;
   
 type ActiveTab =
   | 'dashboard'
+  | 'hours'
   | 'notifications'
   | 'bikes'
   | 'requests'
@@ -248,6 +254,7 @@ export default function PublicDashboardPage() {
       equipments.filter(
         (equipment) =>
           equipment.type === 'bike' &&
+          (equipment.administrativeStatus || 'active') === 'active' &&
           equipment.status === 'available' &&
           equipment.isPublished === true,
       ),
@@ -281,6 +288,12 @@ export default function PublicDashboardPage() {
       key: 'dashboard' as ActiveTab,
       label: 'Dashboard',
       icon: Home,
+      count: null,
+    },
+    {
+      key: 'hours' as ActiveTab,
+      label: 'Horários de atendimento',
+      icon: CalendarDays,
       count: null,
     },
     {
@@ -944,6 +957,8 @@ useEffect(() => {
   socket.on('dashboard.updated', scheduleRealtimeRefresh);
   socket.on('loan-requests.updated', scheduleRealtimeRefresh);
   socket.on('loan-renewals.updated', scheduleRealtimeRefresh);
+  socket.on('operating-hours.updated', scheduleRealtimeRefresh);
+  socket.on('equipments.updated', scheduleRealtimeRefresh);
   socket.on('user.notification.sound', handleUserSound);
 
   return () => {
@@ -956,6 +971,8 @@ useEffect(() => {
     socket.off('dashboard.updated', scheduleRealtimeRefresh);
     socket.off('loan-requests.updated', scheduleRealtimeRefresh);
     socket.off('loan-renewals.updated', scheduleRealtimeRefresh);
+    socket.off('operating-hours.updated', scheduleRealtimeRefresh);
+    socket.off('equipments.updated', scheduleRealtimeRefresh);
     socket.off('user.notification.sound', handleUserSound);
   };
 }, [user]);
@@ -1065,7 +1082,15 @@ useEffect(() => {
                     latestNotifications={notifications.slice(0, 3)}
                     latestRequests={requests.slice(0, 3)}
                     latestLoans={loans.slice(0, 3)}
+                    operatingHours={operatingHours}
                     onChangeTab={changeTab}
+                  />
+                )}
+
+                {activeTab === 'hours' && (
+                  <StudentOperatingHoursCalendar
+                    hours={operatingHours}
+                    loading={loading}
                   />
                 )}
 
@@ -1610,6 +1635,7 @@ function DashboardContent({
   activeRequests,
   activeLoans,
   latestNotifications,
+  operatingHours,
   onChangeTab,
 }: {
   unreadNotifications: number;
@@ -1619,10 +1645,17 @@ function DashboardContent({
   latestNotifications: Notification[];
   latestRequests: LoanRequest[];
   latestLoans: Loan[];
+  operatingHours: OperatingHour[];
   onChangeTab: (tab: ActiveTab) => void;
 }) {
   return (
     <>
+      <StudentOperatingHoursCalendar
+        hours={operatingHours}
+        compactBannerOnly
+        onOpenFullSchedule={() => onChangeTab('hours')}
+      />
+
       <div className="grid gap-4 md:grid-cols-4">
         <SummaryCard
           title="Notificações"
@@ -1844,19 +1877,14 @@ function BikesContent({
               key={bike.id}
               className="overflow-hidden rounded-3xl border border-slate-100 bg-white shadow-md shadow-slate-200/60"
             >
-              {bike.photoUrl ? (
-                <img
-                  src={getThumbnailUrl(bike.photoUrl, 480, 320)}
-                  alt={bike.name}
-                  loading="lazy"
-                  decoding="async"
-                  className="h-44 w-full object-cover"
-                />
-              ) : (
-                <div className="flex h-44 w-full items-center justify-center bg-slate-100 text-slate-400">
-                  <Bike size={42} />
-                </div>
-              )}
+              <EquipmentImage
+                photoUrl={bike.photoUrl}
+                alt={bike.name}
+                equipmentType={bike.type}
+                thumbnailWidth={480}
+                thumbnailHeight={320}
+                containerClassName="h-44 w-full"
+              />
 
               <div className="p-4">
                 <span className="rounded-full bg-green-100 px-3 py-1 text-xs font-black text-green-700">
@@ -2324,11 +2352,10 @@ function formatReturnWindow(
   operatingHours: OperatingHour[],
 ) {
   const date = new Date(value);
-
-  const dayOfWeek = date.getDay();
+  const spParts = getSaoPauloParts(date);
 
   const operatingHour = operatingHours.find(
-    (hour) => Number(hour.dayOfWeek) === dayOfWeek,
+    (hour) => Number(hour.dayOfWeek) === spParts.dayOfWeek,
   );
 
   const dateText = date.toLocaleDateString('pt-BR', {
@@ -2339,16 +2366,19 @@ function formatReturnWindow(
     year: 'numeric',
   });
 
-  if (
-    !operatingHour ||
-    !operatingHour.isOpen ||
-    !operatingHour.openTime ||
-    !operatingHour.closeTime
-  ) {
+  const periods = extractSortedPeriods(operatingHour);
+  if (periods.length === 0) {
     return `${dateText}, dentro do horário definido pelo PEDAL.`;
   }
 
-  return `${dateText}, das ${operatingHour.openTime} às ${operatingHour.closeTime}`;
+  const formattedPeriods = periods
+    .map(
+      (period) =>
+        `das ${formatTimePtBr(period.openTime)} às ${formatTimePtBr(period.closeTime)}`,
+    )
+    .join(' e ');
+
+  return `${dateText}, ${formattedPeriods}`;
 }
 
 function formatDateLocal(value: string) {

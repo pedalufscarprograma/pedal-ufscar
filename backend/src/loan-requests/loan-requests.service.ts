@@ -24,6 +24,8 @@ import {
   Equipment,
   EquipmentStatus,
   EquipmentType,
+  getEquipmentIneligibilityReason,
+  isEquipmentEligibleForLoan,
 } from '../equipments/entities/equipment.entity';
 
 import { Loan, LoanStatus } from '../loans/entities/loan.entity';
@@ -167,23 +169,14 @@ export class LoanRequestsService {
     pickupDate: string,
     pickupEndTime: string,
   ) {
-    const [year, month, day] = pickupDate
-      .split('-')
-      .map(Number);
-
-    const [hour, minute] = pickupEndTime
-      .split(':')
-      .map(Number);
-
-    return new Date(year, month - 1, day, hour, minute, 0, 0);
+    return OperatingHoursService.buildSaoPauloDateTime(
+      pickupDate,
+      pickupEndTime,
+    );
   }
 
   private buildLocalDateFromDateString(dateText: string) {
-    const [year, month, day] = dateText
-      .split('-')
-      .map(Number);
-
-    return new Date(year, month - 1, day, 12, 0, 0, 0);
+    return OperatingHoursService.buildSaoPauloDateTime(dateText, '12:00');
   }
 
   private formatPickupMessage(
@@ -203,6 +196,7 @@ export class LoanRequestsService {
         : pickupDate;
 
     const dateText = date.toLocaleDateString('pt-BR', {
+      timeZone: 'America/Sao_Paulo',
       weekday: 'long',
       day: '2-digit',
       month: '2-digit',
@@ -219,29 +213,36 @@ export class LoanRequestsService {
     const operatingHours =
       existingHours ?? (await this.operatingHoursService.findAll());
 
-    const dayOfWeek = returnDate.getDay();
+    if (typeof this.operatingHoursService.formatPeriodsSummaryForDate === 'function') {
+      return this.operatingHoursService.formatPeriodsSummaryForDate(
+        returnDate,
+        operatingHours,
+      );
+    }
 
+    const spParts = OperatingHoursService.getSaoPauloParts(returnDate);
     const operatingHour = operatingHours.find(
-      (hour) => Number(hour.dayOfWeek) === dayOfWeek,
+      (hour) => Number(hour.dayOfWeek) === spParts.dayOfWeek,
     );
+    const periods = OperatingHoursService.extractSortedPeriods(operatingHour);
 
     const dateText = returnDate.toLocaleDateString('pt-BR', {
+      timeZone: 'America/Sao_Paulo',
       weekday: 'long',
       day: '2-digit',
       month: '2-digit',
       year: 'numeric',
     });
 
-    if (
-      !operatingHour ||
-      operatingHour.isOpen !== true ||
-      !operatingHour.openTime ||
-      !operatingHour.closeTime
-    ) {
+    if (periods.length === 0) {
       return `${dateText}, dentro do horário de funcionamento do PEDAL-UFSCar`;
     }
 
-    return `${dateText}, das ${operatingHour.openTime} às ${operatingHour.closeTime}`;
+    const rangesText = periods
+      .map((p) => `das ${p.openTime} às ${p.closeTime}`)
+      .join(' e ');
+
+    return `${dateText}, ${rangesText}`;
   }
 
   async expireApprovedRequests() {
@@ -379,8 +380,16 @@ export class LoanRequestsService {
       );
     }
 
-    if (equipment.status !== EquipmentStatus.AVAILABLE) {
-      throw new BadRequestException('Esta bicicleta não está disponível.');
+    if (!isEquipmentEligibleForLoan(equipment)) {
+      throw new BadRequestException(
+        getEquipmentIneligibilityReason(equipment, 'solicitado'),
+      );
+    }
+
+    if (equipment.isPublished === false) {
+      throw new BadRequestException(
+        'Esta bicicleta não está publicada para empréstimo no momento.',
+      );
     }
 
     const request = this.loanRequestsRepository.create({
@@ -477,6 +486,17 @@ export class LoanRequestsService {
     const reviewer = actor || null;
 
     if (dto.status === LoanRequestStatus.APPROVED) {
+      if (request.equipment?.id) {
+        const freshEquipment = await this.equipmentsRepository.findOne({
+          where: { id: request.equipment.id },
+        });
+        if (freshEquipment && !isEquipmentEligibleForLoan(freshEquipment)) {
+          throw new BadRequestException(
+            getEquipmentIneligibilityReason(freshEquipment, 'emprestado'),
+          );
+        }
+      }
+
       const pickupWindow =
         await this.operatingHoursService.getNextAvailablePickupWindow(
           new Date(),
@@ -794,9 +814,14 @@ export class LoanRequestsService {
             );
           }
 
-          if (lockedBike.status !== EquipmentStatus.AVAILABLE) {
+          if (!isEquipmentEligibleForLoan(lockedBike)) {
+            if (lockedBike.status !== EquipmentStatus.AVAILABLE) {
+              throw new BadRequestException(
+                'Esta bicicleta não está mais disponível.',
+              );
+            }
             throw new BadRequestException(
-              'Esta bicicleta não está mais disponível.',
+              getEquipmentIneligibilityReason(lockedBike, 'emprestado'),
             );
           }
 
@@ -810,9 +835,12 @@ export class LoanRequestsService {
             );
           }
 
-          if (lockedHelmet.status !== EquipmentStatus.AVAILABLE) {
+          if (!isEquipmentEligibleForLoan(lockedHelmet)) {
+            if (lockedHelmet.status !== EquipmentStatus.AVAILABLE) {
+              throw new BadRequestException('Capacete não disponível.');
+            }
             throw new BadRequestException(
-              'Capacete não disponível.',
+              `Capacete não disponível. ${getEquipmentIneligibilityReason(lockedHelmet, 'emprestado')}`,
             );
           }
 
@@ -826,9 +854,12 @@ export class LoanRequestsService {
             );
           }
 
-          if (lockedLock.status !== EquipmentStatus.AVAILABLE) {
+          if (!isEquipmentEligibleForLoan(lockedLock)) {
+            if (lockedLock.status !== EquipmentStatus.AVAILABLE) {
+              throw new BadRequestException('Trava não disponível.');
+            }
             throw new BadRequestException(
-              'Trava não disponível.',
+              `Trava não disponível. ${getEquipmentIneligibilityReason(lockedLock, 'emprestado')}`,
             );
           }
 

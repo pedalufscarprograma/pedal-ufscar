@@ -6,7 +6,6 @@ import { toast } from 'sonner';
 import {
   AlertTriangle,
   CheckCircle2,
-  Bike,
   Clock3,
   FileSignature,
   User as UserIcon,
@@ -19,6 +18,7 @@ import {
 } from 'lucide-react';
 
 import { api } from '../api/api';
+import { EquipmentImage } from '../components/EquipmentImage';
 import { DashboardLayout } from '../layouts/DashboardLayout';
 import { socket } from '../realtime/socket';
 import { getThumbnailUrl } from '../utils/cloudinaryImage';
@@ -42,6 +42,7 @@ interface Equipment {
   name: string;
   type: string;
   status: string;
+  administrativeStatus?: string;
   photoUrl: string | null;
 }
 
@@ -139,6 +140,7 @@ export default function LoanRequestsPage() {
       equipments.filter(
         (equipment) =>
           equipment.type === 'helmet' &&
+          (equipment.administrativeStatus || 'active') === 'active' &&
           equipment.status === 'available',
       ),
     [equipments],
@@ -149,6 +151,7 @@ export default function LoanRequestsPage() {
       equipments.filter(
         (equipment) =>
           equipment.type === 'lock' &&
+          (equipment.administrativeStatus || 'active') === 'active' &&
           equipment.status === 'available',
       ),
     [equipments],
@@ -467,23 +470,15 @@ export default function LoanRequestsPage() {
 
                       <td className="px-6 py-5">
                         <div className="flex items-center gap-3">
-                          {request.equipment?.photoUrl ? (
-                            <img
-                              src={getThumbnailUrl(
-                                request.equipment.photoUrl,
-                                128,
-                                96,
-                              )}
-                              alt={request.equipment.name}
-                              loading="lazy"
-                              decoding="async"
-                              className="h-12 w-16 rounded-2xl object-cover ring-2 ring-slate-100"
-                            />
-                          ) : (
-                            <div className="flex h-12 w-16 items-center justify-center rounded-2xl bg-slate-100 text-slate-400">
-                              <Bike size={22} />
-                            </div>
-                          )}
+                          <EquipmentImage
+                            photoUrl={request.equipment?.photoUrl}
+                            alt={request.equipment?.name || 'Bicicleta'}
+                            equipmentType={request.equipment?.type || 'bike'}
+                            thumbnailWidth={128}
+                            thumbnailHeight={96}
+                            compact
+                            containerClassName="h-12 w-16 rounded-2xl ring-2 ring-slate-100"
+                          />
 
                           <div>
                             <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-black text-slate-700">
@@ -698,20 +693,24 @@ export default function LoanRequestsPage() {
 
               <div className="mb-5 grid gap-4 rounded-2xl bg-slate-50 p-4 sm:grid-cols-2">
                 <div className="flex items-center gap-3">
-                  {selectedRequest.equipment?.photoUrl ? (
-                    <img
-                      src={selectedRequest.equipment.photoUrl}
-                      alt={selectedRequest.equipment.name}
-                      onClick={() =>
-                        setZoomPhotoUrl(selectedRequest.equipment.photoUrl)
-                      }
-                      className="h-16 w-24 cursor-pointer rounded-2xl object-cover"
+                  <div
+                    onClick={() =>
+                      selectedRequest.equipment?.photoUrl &&
+                      setZoomPhotoUrl(selectedRequest.equipment.photoUrl)
+                    }
+                    className={
+                      selectedRequest.equipment?.photoUrl ? 'cursor-pointer' : ''
+                    }
+                  >
+                    <EquipmentImage
+                      photoUrl={selectedRequest.equipment?.photoUrl}
+                      alt={selectedRequest.equipment?.name || 'Bicicleta'}
+                      equipmentType={selectedRequest.equipment?.type || 'bike'}
+                      useOriginal
+                      compact
+                      containerClassName="h-16 w-24 rounded-2xl"
                     />
-                  ) : (
-                    <div className="flex h-16 w-24 items-center justify-center rounded-2xl bg-slate-200 text-slate-500">
-                      <Bike size={24} />
-                    </div>
-                  )}
+                  </div>
 
                   <div>
                     <p className="text-xs font-bold uppercase text-slate-400">

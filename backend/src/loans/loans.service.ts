@@ -29,6 +29,9 @@ import {
   Equipment,
   EquipmentStatus,
   EquipmentType,
+  getEquipmentIneligibilityReason,
+  isEquipmentEligibleForLoan,
+  isRestrictiveOperationalStatus,
 } from '../equipments/entities/equipment.entity';
 
 import { Setting } from '../settings/entities/setting.entity';
@@ -521,9 +524,14 @@ export class LoansService {
             );
           }
 
-          if (lockedBike.status !== EquipmentStatus.AVAILABLE) {
+          if (!isEquipmentEligibleForLoan(lockedBike)) {
+            if (lockedBike.status !== EquipmentStatus.AVAILABLE) {
+              throw new BadRequestException(
+                'Esta bicicleta não está disponível.',
+              );
+            }
             throw new BadRequestException(
-              'Esta bicicleta não está disponível.',
+              getEquipmentIneligibilityReason(lockedBike, 'emprestado'),
             );
           }
 
@@ -537,9 +545,12 @@ export class LoansService {
             );
           }
 
-          if (lockedHelmet.status !== EquipmentStatus.AVAILABLE) {
+          if (!isEquipmentEligibleForLoan(lockedHelmet)) {
+            if (lockedHelmet.status !== EquipmentStatus.AVAILABLE) {
+              throw new BadRequestException('Capacete não disponível.');
+            }
             throw new BadRequestException(
-              'Capacete não disponível.',
+              `Capacete não disponível. ${getEquipmentIneligibilityReason(lockedHelmet, 'emprestado')}`,
             );
           }
 
@@ -553,9 +564,12 @@ export class LoansService {
             );
           }
 
-          if (lockedLock.status !== EquipmentStatus.AVAILABLE) {
+          if (!isEquipmentEligibleForLoan(lockedLock)) {
+            if (lockedLock.status !== EquipmentStatus.AVAILABLE) {
+              throw new BadRequestException('Trava não disponível.');
+            }
             throw new BadRequestException(
-              'Trava não disponível.',
+              `Trava não disponível. ${getEquipmentIneligibilityReason(lockedLock, 'emprestado')}`,
             );
           }
 
@@ -877,16 +891,29 @@ export class LoansService {
         loan.returnNotes =
           returnLoanDto.returnNotes || options.defaultNotes;
 
+        const shouldUnpublish = isRestrictiveOperationalStatus(
+          options.targetEquipmentStatus,
+        );
+
         loan.equipment.status = options.targetEquipmentStatus;
+        if (shouldUnpublish) {
+          loan.equipment.isPublished = false;
+        }
         await equipmentsRepo.save(loan.equipment);
 
         if (loan.helmet) {
           loan.helmet.status = options.targetEquipmentStatus;
+          if (shouldUnpublish) {
+            loan.helmet.isPublished = false;
+          }
           await equipmentsRepo.save(loan.helmet);
         }
 
         if (loan.lock) {
           loan.lock.status = options.targetEquipmentStatus;
+          if (shouldUnpublish) {
+            loan.lock.isPublished = false;
+          }
           await equipmentsRepo.save(loan.lock);
         }
 

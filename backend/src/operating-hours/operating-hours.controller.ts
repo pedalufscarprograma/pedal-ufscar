@@ -13,6 +13,7 @@ import { RolesGuard } from '../common/guards/roles.guard';
 
 import { UserType } from '../users/entities/user.entity';
 
+import type { UpdateOperatingHoursDto } from './dto/update-operating-hours.dto';
 import { OperatingHoursService } from './operating-hours.service';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -25,6 +26,7 @@ export class OperatingHoursController {
   @Roles(
     UserType.ADMIN,
     UserType.OPERATOR,
+    UserType.MECHANIC,
     UserType.STUDENT,
     UserType.TEACHER,
     UserType.STAFF,
@@ -35,18 +37,24 @@ export class OperatingHoursController {
     return this.operatingHoursService.findAll();
   }
 
+  @Roles(
+    UserType.ADMIN,
+    UserType.OPERATOR,
+    UserType.MECHANIC,
+    UserType.STUDENT,
+    UserType.TEACHER,
+    UserType.STAFF,
+    UserType.OUTSOURCED_WORKER,
+  )
+  @Get('status')
+  getStatus() {
+    return this.operatingHoursService.getCurrentStatus();
+  }
+
   @Roles(UserType.ADMIN, UserType.OPERATOR)
   @Patch()
   updateAll(
-    @Body()
-    dto: {
-      hours: {
-        dayOfWeek: number;
-        isOpen: boolean;
-        openTime?: string | null;
-        closeTime?: string | null;
-      }[];
-    },
+    @Body() dto: UpdateOperatingHoursDto,
     @Req() req: any,
   ) {
     return this.operatingHoursService.updateAll(dto, req?.user);
